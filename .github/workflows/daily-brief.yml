@@ -260,7 +260,18 @@ jobs:
               exit 0
             fi
           fi
-          python run.py --send-only
+          # 12/8 아침 kauth.kakao.com 연결 시간 초과(1·2·4분 재시도까지 실패)로 아무에게도 못 보냈고,
+          # 그날 실행이 마지막이라 오후에 손으로 다시 돌려야 했다. 아무에게도 못 보냈을 때만(종료 코드 75)
+          # 15분 기다렸다가 한 번 더 보낸다. 한 곳이라도 갔으면 0 이라 두 번 갈 일은 없다.
+          rc=0
+          python run.py --send-only || rc=$?
+          if [ "$rc" = "75" ]; then
+            echo "::warning::아무에게도 보내지 못해 15분 뒤 한 번 더 보냅니다"
+            sleep 900
+            python run.py --send-only
+          else
+            exit "$rc"
+          fi
 
       - name: 발송 기록 올리기
         if: steps.guard.outputs.skip != 'true' && (github.event_name != 'workflow_dispatch' || inputs.send)

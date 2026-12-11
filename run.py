@@ -512,6 +512,9 @@ def upload_queued(box: dict, shorts: dict, sc: dict) -> None:
     _playlist(url, sc, "episodes")
 
 
+SEND_NOBODY = 75   # 아무에게도 못 보냄 — 한 곳이라도 갔으면 0 이라 다시 보낼 일이 없다
+
+
 def send() -> int:
     box = _read_json(OUTBOX)
     if box.get("skip"):
@@ -582,7 +585,9 @@ def send() -> int:
 
     if not delivered:
         log("✗ 아무에게도 보내지 못했습니다")
-        return 1
+        # 75 = 나중에 다시 해 볼 만한 실패. 워크플로가 이 값을 보고 15분 뒤 한 번 더 보낸다.
+        # 12/8 아침 kauth.kakao.com 연결 시간 초과로 친구 발송이 막혀, 그날 브리핑이 15:48 에야 나갔다.
+        return SEND_NOBODY
 
     # 오늘 보냈다는 기록. 예약 실행을 두 번 걸어 두었기 때문에(정시 보장이 안 돼서)
     # 앞의 실행이 이미 보냈으면 뒤의 실행은 이 값을 보고 아무것도 하지 않는다.
