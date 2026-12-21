@@ -79,6 +79,10 @@ jobs:
           print(f"오늘(한국) {today} · 마지막 발송 {sent} · 건너뜀 {skip}")
           with open(os.environ["GITHUB_OUTPUT"], "a") as f:
               print(f"skip={'true' if skip else 'false'}", file=f)
+          # 발송 재시도가 작업 제한 시간(330분)을 넘지 않도록 시작 시각을 남긴다
+          import time
+          with open(os.environ["GITHUB_ENV"], "a") as f:
+              print(f"JOB_START={int(time.time())}", file=f)
           PY
 
       - name: 미국장 마감 반영까지 대기 (한국시간 06:15)
@@ -262,16 +266,27 @@ jobs:
           fi
           # 12/8 아침 kauth.kakao.com 연결 시간 초과(1·2·4분 재시도까지 실패)로 아무에게도 못 보냈고,
           # 그날 실행이 마지막이라 오후에 손으로 다시 돌려야 했다. 아무에게도 못 보냈을 때만(종료 코드 75)
-          # 15분 기다렸다가 한 번 더 보낸다. 한 곳이라도 갔으면 0 이라 두 번 갈 일은 없다.
+          # 조금 기다렸다가 다시 보낸다. 한 곳이라도 갔으면 0 이라 두 번 갈 일은 없다.
+          # 12/21 아침에는 kauth 연결이 07:25~09:09 내내 막혀 한 번 더로는 모자랐다(09:57 에야 발송).
+          # 그래서 한국시간 10:30 까지, 작업 제한 시간 안에서 5분 쉬고 다시 해 본다(한 번 시도에 토큰 재시도로 이미 약 8분이 걸린다).
           rc=0
           python run.py --send-only || rc=$?
-          if [ "$rc" = "75" ]; then
-            echo "::warning::아무에게도 보내지 못해 15분 뒤 한 번 더 보냅니다"
-            sleep 900
-            python run.py --send-only
-          else
-            exit "$rc"
-          fi
+          tries=1
+          while [ "$rc" = "75" ]; do
+            now=$(date +%s)
+            kst=$((10#$(TZ=Asia/Seoul date +%H%M)))
+            left=$(( 330*60 - (now - ${JOB_START:-$now}) ))
+            if [ "$kst" -ge 1030 ] || [ "$left" -lt 1800 ]; then
+              echo "::error::한국시간 10:30 또는 작업 제한 시간이 다 되어 발송을 멈춥니다 (${tries}번 실패)"
+              break
+            fi
+            echo "::warning::아무에게도 보내지 못해 5분 뒤 다시 보냅니다 (${tries}번 실패)"
+            sleep 300
+            rc=0
+            python run.py --send-only || rc=$?
+            tries=$((tries+1))
+          done
+          exit "$rc"
 
       - name: 발송 기록 올리기
         if: steps.guard.outputs.skip != 'true' && (github.event_name != 'workflow_dispatch' || inputs.send)
