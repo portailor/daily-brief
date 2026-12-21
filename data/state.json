@@ -1,7 +1,7 @@
 {
   "market_key": "KOSPI:2026-12-18|SPX:2026-12-18",
   "brief_date": "2026-12-21",
-  "sent_date": "2026-12-19",
+  "sent_date": "2026-12-21",
   "results_shown": {
     "macro:PPIFIS:2026-09-01:2026-11-01": "2026-11-06",
     "earn:QCOM:2026Q4": "2026-11-06",
