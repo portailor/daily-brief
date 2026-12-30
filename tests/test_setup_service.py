@@ -27,6 +27,7 @@ def test_fills_everywhere_without_printing(monkeypatch, tmp_path, capsys):
     assert worker["ADMIN_TOKEN"] == env["SITE_ADMIN_TOKEN"]
     assert {c[0][3] for c in calls[1:]} == set(ss.GITHUB_NAMES)
     out = capsys.readouterr().out
+    assert worker.pop("TEST_CODE") in out                      # 시험 코드만 보여 준다
     for v in [*worker.values(), env["VAPID_PRIVATE_KEY"]]:
         assert v not in out
         assert not any(v in " ".join(c[0]) for c in calls)      # 명령줄에도 없다

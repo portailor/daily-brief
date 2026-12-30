@@ -61,6 +61,21 @@ export function introPage(): string {
     `<link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#1a3a5c">`);
 }
 
+// 신청을 열기 전 첫 화면. 시험 코드는 이 화면에 넣는다
+// (아이폰 홈 화면 앱은 Safari 와 쿠키를 따로 써서, 링크로는 열어 줄 수 없다).
+export function closedPage(wrong = false): string {
+  return shell("세줄브리프",
+    `<h1>세줄브리프</h1>` +
+    `<p>월~토 아침 7시 반쯤, 경제 3줄 브리핑</p>` +
+    `<p>아직 준비 중이에요. 곧 신청을 열게요.</p>` +
+    `<form method="POST" action="/test" style="margin-top:40px">` +
+    `<input name="code" placeholder="시험 코드" aria-label="시험 코드" required autocomplete="off" autocapitalize="none" ` +
+    `style="padding:10px;font-size:16px;margin:6px 6px 0 0"><button type="submit">확인</button></form>` +
+    (wrong ? `<p role="alert">코드가 맞지 않아요.</p>` : "") +
+    `<p style="font-size:14px;margin-top:40px"><a href="/privacy">개인정보처리방침</a></p>`,
+    `<link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#1a3a5c">`);
+}
+
 // 아이폰 안내: 홈 화면에 추가해야 알림을 받을 수 있다. (그림 없이 글로만)
 export function iosPage(): string {
   return shell("아이폰에서 알림 받기",

@@ -90,7 +90,7 @@ export const GLOBAL_MAIL_CAP_PER_HOUR = 30;
 const hoursLater = (h: number) => new Date(Date.now() + h * 3600 * 1000).toISOString();
 
 // 폼(urlencoded)이나 JSON 본문에서 문자열 필드 하나를 읽는다. 본문이 크거나 이상하면 "".
-async function bodyField(req: Request, name: string): Promise<string> {
+export async function bodyField(req: Request, name: string): Promise<string> {
   try {
     const text = await req.text();
     if (text.length > MAX_BODY) return "";

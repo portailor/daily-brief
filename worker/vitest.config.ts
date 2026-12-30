@@ -22,6 +22,7 @@ export default defineConfig({
           VAPID_PUBLIC_KEY: "test-vapid-public",
           RESEND_API_KEY: "test-resend-key",
           SCHEMA_QUERIES: queries,
+          SIGNUP: "open", // 닫힌 상태는 closed.test.ts 에서 따로 본다
         },
       },
     }),

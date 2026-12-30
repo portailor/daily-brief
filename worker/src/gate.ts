@@ -39,7 +39,7 @@ export function redirect(status: number, location: string, extra: Record<string,
   return new Response(null, { status, headers: { location, ...BASE_HEADERS, ...extra } });
 }
 
-function getCookie(req: Request, name: string): string | null {
+export function getCookie(req: Request, name: string): string | null {
   for (const part of (req.headers.get("cookie") ?? "").split(";")) {
     const i = part.indexOf("=");
     if (i > 0 && part.slice(0, i).trim() === name) return part.slice(i + 1).trim();

@@ -1,5 +1,6 @@
 import { jsonResponse, handleReport, handleReportPost, handleArchive, handleSample } from "./gate";
-import { introPage, iosPage, notFoundPage, privacyPage } from "./pages";
+import { introPage, iosPage, notFoundPage, privacyPage, closedPage } from "./pages";
+import { signupAllowed, handleTestCode } from "./closed";
 import { handleAdmin } from "./admin";
 import {
   handlePushSubscribe, handlePushUnsubscribe, handleEmailSubscribe, handleRecoverRequest,
@@ -14,6 +15,8 @@ export interface Env {
   VAPID_PUBLIC_KEY: string;
   RESEND_API_KEY: string;
   SITE: string;
+  SIGNUP?: string;    // "open" 일 때만 누구나 신청할 수 있다
+  TEST_CODE?: string; // 닫혀 있을 때 시험하는 기기를 여는 코드
 }
 
 const HTML = { "content-type": "text/html; charset=utf-8" };
@@ -33,7 +36,15 @@ export default {
       return new Response(notFoundPage(), { status: 404, headers: HTML });
     }
     try {
-      if (path === "/") return new Response(introPage(), { headers: HTML });
+      if (path === "/") {
+        const page = (await signupAllowed(req, env)) ? introPage() : closedPage();
+        return new Response(page, { headers: { ...HTML, "cache-control": "no-store" } });
+      }
+      if (req.method === "POST" && path === "/test") return await handleTestCode(req, env);
+      if (req.method === "POST" && (path === "/api/push/subscribe" || path === "/api/email/subscribe") &&
+          !(await signupAllowed(req, env))) {
+        return new Response(closedPage(), { status: 403, headers: { ...HTML, "cache-control": "no-store" } });
+      }
       if (/^\/r\/[^/]+$/.test(path)) {
         if (req.method === "GET") return await handleReport(req, env, date);
         if (req.method === "POST") return await handleReportPost(req, env, date);

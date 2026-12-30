@@ -1,4 +1,4 @@
-"""구독 서비스 비밀값을 한 번에 넣는다 — 값은 화면에 찍지 않는다. 로컬 터미널에서만 실행.
+"""구독 서비스 비밀값을 한 번에 넣는다 — 시험 코드 말고는 화면에 찍지 않는다. 로컬 터미널에서만 실행.
 
   python scripts/setup_service.py
 
@@ -26,6 +26,7 @@ from scripts.subscriber_admin import _b64url, vapid_keys   # noqa: E402
 
 ENV_FILE = ROOT / "config" / ".env"
 SUBJECT = "mailto:contact@sejulbrief.com"
+CODE_CHARS = "abcdefghjkmnpqrstuvwxyz23456789"   # 헷갈리는 l·i·o·0·1 은 뺀다
 GITHUB_NAMES = ("SITE_ADMIN_TOKEN", "VAPID_PRIVATE_KEY", "VAPID_SUBJECT", "RESEND_API_KEY")
 
 
@@ -68,6 +69,7 @@ def fill(env: dict[str, str], resend_key: str) -> dict[str, str]:
         "VAPID_PRIVATE_KEY": env.get("VAPID_PRIVATE_KEY") or vapid_keys()[0],
         "VAPID_SUBJECT": env.get("VAPID_SUBJECT") or SUBJECT,
         "RESEND_API_KEY": resend_key,
+        "TEST_CODE": env.get("TEST_CODE") or "".join(secrets.choice(CODE_CHARS) for _ in range(10)),
     }
 
 
@@ -96,7 +98,8 @@ def main() -> int:
     print("✓ 이 컴퓨터(config/.env)에 저장")
 
     worker = {"ADMIN_TOKEN": vals["SITE_ADMIN_TOKEN"], "COOKIE_SECRET": vals["WORKER_COOKIE_SECRET"],
-              "VAPID_PUBLIC_KEY": public_key(vals["VAPID_PRIVATE_KEY"]), "RESEND_API_KEY": resend}
+              "VAPID_PUBLIC_KEY": public_key(vals["VAPID_PRIVATE_KEY"]), "RESEND_API_KEY": resend,
+              "TEST_CODE": vals["TEST_CODE"]}
     ok = _run(["npx", "wrangler", "secret", "bulk"], json.dumps(worker), ROOT / "worker")
     print("✓ Cloudflare 에 저장" if ok else "✗ Cloudflare 저장 실패")
     for name in GITHUB_NAMES:
@@ -104,6 +107,8 @@ def main() -> int:
         print(f"✓ GitHub 에 저장: {name}" if done else f"✗ GitHub 저장 실패: {name}")
         ok = ok and done
     print("\n모두 끝났습니다." if ok else "\n실패한 것이 있습니다. 같은 명령을 다시 실행해도 됩니다.")
+    if ok:
+        print(f"시험 코드: {vals['TEST_CODE']}   (sejulbrief.com 첫 화면에 넣으세요. 남에게 알려 주지 마세요)")
     return 0 if ok else 1
 
 
