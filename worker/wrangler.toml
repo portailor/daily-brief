@@ -2,15 +2,15 @@ name = "sejulbrief"
 main = "src/index.ts"
 compatibility_date = "2026-01-01"
 
-# 실제 D1·KV id 는 Cloudflare 계정을 만든 뒤 배포할 때 채운다 (지금은 자리표시자).
+# D1 은 아시아·태평양(APAC)에 만들었다 — 처리방침의 해외 이전 안내와 맞춘다. id 는 비밀값이 아니다.
 [[d1_databases]]
 binding = "DB"
 database_name = "sejulbrief"
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "6fc2b9f0-2161-463c-84bf-3cdef0ddc722"
 
 [[kv_namespaces]]
 binding = "REPORTS"
-id = "00000000000000000000000000000000"
+id = "9d8d013b700d410eb46f48ec8fcfe2df"
 
 [assets]
 directory = "./public"

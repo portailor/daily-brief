@@ -87,7 +87,7 @@ def main(argv: list[str] | None = None) -> int:
             print("  이 열쇠는 다시 볼 수 없습니다. 지금 옮겨 두세요.")
             print(f"  - 친구라면: GitHub Secret KAKAO_FRIENDS 에서 {args.name} 항목에 "
                   f'"key": "<위 열쇠>" 를 추가')
-            print("  - 운영자이라면: GitHub Secret 과 config/.env 에 OWNER_KEY=<위 열쇠>")
+            print("  - 운영자라면: GitHub Secret 과 config/.env 에 OWNER_KEY=<위 열쇠>")
         elif args.cmd == "revoke":
             key = revoke(args.id)
             if key is None:
