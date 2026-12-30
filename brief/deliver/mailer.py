@@ -29,7 +29,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
 from brief.collect.macro import _load_env  # noqa: E402
-from brief.render import mail_text  # noqa: E402
+from brief.render import mail_text, story as story_mod  # noqa: E402
 
 DEFAULT_HOST = "smtp.gmail.com"
 DEFAULT_PORT = 465
@@ -54,6 +54,10 @@ def mail_lines(message: str, payload: dict | None) -> list[str]:
 
 def plain_text(message: str, payload: dict | None) -> str:
     """HTML 을 못 보여주는 메일 앱용. 본문과 같은 문장을 쓴다."""
+    first = (message.strip().splitlines() or ["경제 브리핑"])[0].strip()
+    if (payload or {}).get("story"):
+        return "\n\n".join([first, *(f"{i}. {x['head']}\n{x['text']}"
+                                     for i, x in enumerate(payload["story"], 1))])
     lines = mail_lines(message, payload)
     if not lines:
         return message
@@ -73,11 +77,30 @@ def _sentences(lines: list[str]) -> str:
             f'{"".join(rows)}</table></td></tr>')
 
 
+def _story(items: list[dict]) -> str:
+    """검사를 통과한 풀어 쓴 세 줄. 글은 AI 가 쓴 것이라 빠짐없이 escape 한다."""
+    rows = []
+    for i, x in enumerate(items, 1):
+        links = " · ".join(f'<a href="{html.escape(u)}" style="color:#9ca3af">{html.escape(n)}</a>'
+                           for n, u in story_mod.sources(x))
+        rows.append(
+            f'<tr><td style="padding:22px 0 0 0;color:#1f2328;word-break:keep-all">'
+            f'<div style="font-size:17px;font-weight:bold;line-height:1.5">'
+            f'<span style="color:#2563eb">{i}.</span> {html.escape(x["head"])}</div>'
+            f'<div style="padding-top:6px;font-size:16px;line-height:1.8">{html.escape(x["text"])}</div>'
+            f'<div style="padding-top:4px;font-size:12px;color:#9ca3af">근거 기사: {links}</div></td></tr>')
+    return (f'<tr><td><table width="100%" cellpadding="0" cellspacing="0" border="0">'
+            f'{"".join(rows)}</table></td></tr>')
+
+
 def build_html(message: str, link: str | None, payload: dict | None) -> str:
     """꽉 채운 세 문장. 표·그래프는 12/30 동화님 요청으로 뺐다(필요하면 git 기록에서 되살린다)."""
     first = [x.strip() for x in message.splitlines() if x.strip()]
     title = first[0] if first else "경제 브리핑"
-    lines = mail_lines(message, payload)
+    story = (payload or {}).get("story")
+    body = _story(story) if story else _sentences(mail_lines(message, payload))
+    made = ("위에 적은 기사를 바탕으로 AI가 정리했습니다. " if story
+            else "한국거래소 · 야후 파이낸스 시세로 자동 작성했습니다. ")
 
     button = ""
     if link:
@@ -104,11 +127,10 @@ def build_html(message: str, link: str | None, payload: dict | None) -> str:
         '<table width="100%" cellpadding="0" cellspacing="0" border="0">'
         f'<tr><td style="padding-bottom:10px;border-bottom:2px solid #1f2328;font-size:17px;'
         f'font-weight:bold;color:#1f2328">{html.escape(title)}</td></tr>'
-        + _sentences(lines)
+        + body
         + button
         + '<tr><td style="padding-top:18px;font-size:11px;color:#9ca3af;line-height:1.55">'
-          '한국거래소 · 야후 파이낸스 시세로 자동 작성했습니다. '
-          '전망이나 추천은 없으며, 투자 판단의 책임은 본인에게 있습니다.</td></tr>'
+          f'{made}전망이나 추천은 없으며, 투자 판단의 책임은 본인에게 있습니다.</td></tr>'
         '</table></td></tr></table>'
         '</td></tr></table></body></html>')
 

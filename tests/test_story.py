@@ -1,0 +1,113 @@
+"""AI 가 쓴 글의 검사기 — 틀린 글을 통과시키지 않는지가 핵심이다."""
+from __future__ import annotations
+
+import copy
+import sys
+from pathlib import Path
+
+import pytest
+
+import run
+from brief.deliver import mailer
+from brief.render import story
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import story_trial  # noqa: E402
+
+U = "https://news.example.com/1"
+Q = "삼성SDI 주식은 전날보다 11.89% 오른 47만500원에 마쳤고 코스피는 5238.44를 기록했다"
+PAGE = "<p>머리말</p> 삼성SDI 주식은 전날보다 11.89% 오른  47만500원에 마쳤고 코스피는 5238.44를 기록했다. 끝"
+ITEM = {"head": "배터리가 가장 뜨거웠어요",
+        "text": "중국이 배터리 생산을 조절하겠다고 하자 넘쳐나던 물량이 줄 거라는 기대가 커졌어요. "
+                "삼성SDI가 하루에 12% 가까이 뛰었고 코스피도 5,200선을 넘었어요.",
+        "evidence": [{"name": "예시신문", "url": U, "quote": Q}]}
+S = {"date": "2026-12-30", "mode": "daily", "kr_date": "2026-12-29", "us_date": "2026-12-29",
+     "facts": {"KOSPI": "up", "SPX": "down"}, "items": [ITEM, ITEM, ITEM]}
+C = {"KOSPI": 1.93, "KOSDAQ": 3.27, "SPX": -0.34, "NASDAQ": -0.61}
+
+
+def run_check(change=None, page=PAGE, changes=C):
+    s = copy.deepcopy(S)
+    if change:
+        change(s)
+    return s, story.check(s, "2026-12-30", changes, "2026-12-29", "2026-12-29", fetch=lambda u: page)
+
+
+def test_good_story_passes_and_lists_checked_source():
+    s, bad = run_check()
+    assert bad == []
+    assert story.sources(s["items"][0]) == [("예시신문", U)]
+
+
+@pytest.mark.parametrize("change, why", [
+    (lambda s: s.update(date="2026-12-29"), "날짜"),
+    (lambda s: s.update(kr_date="2026-12-28"), "기준일"),
+    (lambda s: s["items"].pop(), "세 개"),
+    (lambda s: s["facts"].update(KOSPI="down"), "방향"),
+    (lambda s: s.update(facts={}), "방향"),
+    (lambda s: s["items"][0].update(text=ITEM["text"].replace("12%", "15%")), "숫자"),
+    (lambda s: s["items"][0].update(text=ITEM["text"].replace("5,200", "5,300")), "숫자"),
+    (lambda s: s["items"][0].update(text=ITEM["text"] + " 지금 사세요."), "표현"),
+    (lambda s: s["items"][0].update(text=ITEM["text"] + "<script>"), "표현"),
+    (lambda s: s["items"][0].update(text="짧다"), "길이"),
+    (lambda s: s["items"][0].update(evidence=[]), "확인하지 못함"),
+    (lambda s: s["items"][0]["evidence"][0].update(quote="기사에 없는 말을 근거라고 적어 놓은 문장입니다"), "기사에 없음"),
+    (lambda s: s["items"].__setitem__(0, "글"), "형식"),
+])
+def test_wrong_story_is_rejected(change, why):
+    _, bad = run_check(change)
+    assert any(why in b for b in bad), bad
+
+
+def test_unreadable_article_is_not_evidence():
+    _, bad = run_check(page="")
+    assert "1번 근거를 확인하지 못함" in bad
+
+
+def test_problem_text_never_contains_the_story():
+    _, bad = run_check(lambda s: s["items"][0].update(text=ITEM["text"].replace("12%", "15%")))
+    assert "삼성" not in " ".join(bad) and "15" not in " ".join(bad)
+
+
+def test_rounding_only_goes_toward_less_detail():
+    assert story._backed("12", ["11.89"]) and story._backed("5200", ["5238.44"])
+    assert story._backed("11.8", ["11.89"]) and story._backed("11.9", ["11.89"])
+    assert not story._backed("13", ["11.89"]) and not story._backed("11.88", ["11.89"])
+    assert not story._backed("5100", ["5238.44"]) and not story._backed("1", ["1.4"])
+
+
+@pytest.mark.parametrize("url", ["http://127.0.0.1/a", "http://169.254.169.254/latest", "file:///etc/passwd",
+                                 "http://localhost/", "http://example.com:8080/"])
+def test_internal_addresses_are_never_opened(url):
+    assert not story._public(url)
+
+
+def test_mail_shows_story_with_source_and_ai_notice():
+    s, _ = run_check(lambda s: s["items"][0].update(head="A&B 이야기"))
+    page = mailer.build_html("📊 12/30(수) 경제 브리핑\n\n1. 짧은 줄", "https://x/", {"story": s["items"]})
+    assert "A&amp;B 이야기" in page and U in page and "AI가 정리했습니다" in page
+    assert "짧은 줄" not in page and "야후" not in page
+    assert "12% 가까이" in mailer.plain_text("제목", {"story": s["items"]})
+
+
+def test_missing_or_bad_story_falls_back(monkeypatch, tmp_path):
+    monkeypatch.setattr(run, "ROOT", tmp_path)
+    monkeypatch.setattr(run, "LOG_PATH", tmp_path / "run.log")
+    box = {"brief_date": "2026-12-30", "kr_date": "2026-12-29", "us_date": "2026-12-29",
+           "dashboard": [{"id": "KOSPI", "change": "+1.93%"}, {"id": "SPX", "change": "-0.34%"}]}
+    assert run._story_items(box) is None
+    d = tmp_path / "story" / "세줄브리프" / "stories"
+    d.mkdir(parents=True)
+    run._write_json(d / "2026-12-30.json", S)
+    monkeypatch.setattr(story, "_check", lambda *a: ["걸림"])
+    assert run._story_items(box) is None
+    monkeypatch.setattr(story, "_check", lambda *a: [])
+    assert len(run._story_items(box)) == 3
+
+
+def test_trial_reads_numbers_and_dates_from_report():
+    page = ('<div class="basis-line">한국 12/31(목) · 미국 1/1(금) 마감 기준</div>'
+            '<div class="tile-name">코스피</div><div class="tile-val num">1</div>\n<div class="tile-chg num up">+1.93%</div>'
+            '<div class="tile-name">S&P 500</div><div class="tile-val num">1</div><div class="tile-chg num down">-0.34%</div>')
+    assert story_trial.read_report(page, "2027-01-02") == (
+        {"KOSPI": 1.93, "SPX": -0.34}, "2026-12-31", "2027-01-01")

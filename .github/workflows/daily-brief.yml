@@ -333,6 +333,19 @@ jobs:
             bash scripts/rebase_onto_main.sh && git push
           fi
 
+      # 풀어 쓴 세 줄(클라우드의 Claude 가 06:50 쯤 비공개 저장소에 올린다). 시험이 끝난 뒤
+      # 저장소 변수 STORY_MAIL 을 on 으로 바꾸면 구독자 메일에 들어간다. 없거나 검사에 걸리면 숫자 요약이 나간다.
+      - name: 풀어 쓴 글 받기
+        if: ${{ !cancelled() && vars.STORY_MAIL == 'on' && steps.guard.outputs.skip != 'true' }}
+        continue-on-error: true
+        uses: actions/checkout@v4
+        with:
+          repository: portailor/hachani-anim
+          token: ${{ secrets.HACHANI_ANIM_TOKEN }}
+          path: story
+          sparse-checkout: 세줄브리프
+          persist-credentials: false
+
       # 구독자(웹 푸시·메일)는 카톡과 발송 기록이 끝난 뒤 따로 보낸다. 여기서 실패해도
       # 친구 카톡·기록에는 영향이 없도록 continue-on-error. 로그에는 인원 수만 남는다.
       # !cancelled(): 카톡이나 발송 기록이 실패해도 구독자는 받아야 한다 (기본값이면 같이 건너뛴다).

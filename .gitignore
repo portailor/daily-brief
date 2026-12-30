@@ -48,6 +48,7 @@ desktop.ini
 
 # 쇼츠 애니메이션 엔진 (워크플로가 비공개 저장소에서 받는다)
 anim/
+/story/
 
 # Cloudflare Worker
 worker/node_modules/

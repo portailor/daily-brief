@@ -463,6 +463,8 @@ def generate(args) -> int:
                          # 전부 틀렸다(코스피 주간 -3.26% → 실제 -0.23%). 보내지 못하게 막는다.
                          "fetched": not args.no_fetch,
                          "mail_lines": mail_lines,
+                         "kr_date": str(payload.get("kr_date") or ""),
+                         "us_date": str(payload.get("us_date") or ""),
                          "dashboard": payload.get("dashboard", []),
                          "detail": payload.get("detail", {}),
                          "shorts": shorts, "term_shorts": term_shorts})
@@ -748,6 +750,23 @@ def _share_alert_texts(day: str, rows: list[dict]) -> list[str]:
     return texts
 
 
+def _story_items(box: dict) -> list[dict] | None:
+    """클라우드의 Claude 가 쓴 세 줄. 없거나 검사에 걸리면 None — 숫자 요약이 대신 나간다."""
+    from brief.render import mail_text, story             # noqa: PLC0415
+    date = box.get("brief_date", "")
+    data = _read_json(ROOT / "story" / "세줄브리프" / "stories" / f"{date}.json")
+    if not data:
+        log("풀어 쓴 글 없음 — 숫자 요약으로 보냅니다")
+        return None
+    changes = {r["id"]: c for r in box.get("dashboard") or []
+               if (c := mail_text._pct(r.get("change"))) is not None}
+    bad = story.check(data, date, changes, box.get("kr_date", ""), box.get("us_date", ""))
+    if bad:
+        log("△ 풀어 쓴 글이 검사에 걸림 — 숫자 요약으로 보냅니다: " + ", ".join(bad))
+        return None
+    return data["items"]
+
+
 def send_subscribers() -> int:
     """구독자(웹 푸시·메일) 발송. 친구 카톡 발송(send)과 완전히 별개다.
     로그에는 숫자만 — 주소·열쇠·이름을 남기지 않는다."""
@@ -807,7 +826,7 @@ def send_subscribers() -> int:
         try:
             mail_sent, probs = newsletter.send_all(
                 recs, box["message"], date,
-                {"mail_lines": box.get("mail_lines")})
+                {"mail_lines": box.get("mail_lines"), "story": _story_items(box)})
             problems += len(probs)
         except Exception as exc:                          # noqa: BLE001
             problems += 1
