@@ -13,6 +13,7 @@ import html
 import ipaddress
 import re
 import socket
+import time
 from urllib.parse import urljoin, urlparse
 
 import requests
@@ -52,7 +53,7 @@ def fetch_article(url: str) -> str:
             url = urljoin(url, r.headers.get("location", ""))
             continue
         if r.status_code != 200:
-            return ""
+            raise OSError(f"HTTP {r.status_code}")
         raw = b""
         for part in r.iter_content(65536):
             raw += part
@@ -67,6 +68,22 @@ def fetch_article(url: str) -> str:
         page = re.sub(r"<(script|style)\b.*?</\1>", " ", page, flags=re.S | re.I)
         return re.sub(r"<[^>]+>", " ", page)
     return ""
+
+
+def _open(url: str, fetch) -> tuple[str, str]:
+    """(본문, 못 연 이유). 신문사가 잠깐 막거나 느릴 수 있어 세 번까지 해 본다."""
+    why = ""
+    for wait in (0, 3, 6):
+        time.sleep(wait)
+        try:
+            page = _squash(fetch(url))
+        except Exception as exc:                          # noqa: BLE001
+            why = str(exc) if str(exc).startswith("HTTP ") else type(exc).__name__
+            continue
+        if page:
+            return page, ""
+        why = "빈 화면"
+    return "", why
 
 
 def _numbers(text: str) -> list[str]:
@@ -133,10 +150,9 @@ def _check(story, date, changes, kr_date, us_date, fetch) -> list[str]:
             if len(_squash(quote)) < QUOTE_MIN:
                 continue
             if url not in pages:
-                try:
-                    pages[url] = _squash(fetch(url))
-                except Exception:                         # noqa: BLE001
-                    pages[url] = ""
+                pages[url], why = _open(url, fetch)
+                if why:                                   # 기록용: 신문사 주소와 이유만
+                    story.setdefault("unopened", []).append(f"{urlparse(url).hostname} {why}")
             if not pages[url]:
                 continue                                  # 못 연 기사는 근거로 치지 않는다
             if _squash(quote) in pages[url]:

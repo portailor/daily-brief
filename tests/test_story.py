@@ -26,6 +26,11 @@ S = {"date": "2026-12-30", "mode": "daily", "kr_date": "2026-12-29", "us_date": 
 C = {"KOSPI": 1.93, "KOSDAQ": 3.27, "SPX": -0.34, "NASDAQ": -0.61}
 
 
+@pytest.fixture(autouse=True)
+def no_wait(monkeypatch):
+    monkeypatch.setattr(story.time, "sleep", lambda s: None)
+
+
 def run_check(change=None, page=PAGE, changes=C):
     s = copy.deepcopy(S)
     if change:
@@ -62,6 +67,25 @@ def test_wrong_story_is_rejected(change, why):
 def test_unreadable_article_is_not_evidence():
     _, bad = run_check(page="")
     assert "1번 근거를 확인하지 못함" in bad
+
+
+def test_article_is_retried_then_reported_by_host_only():
+    calls = []
+
+    def flaky(url):
+        calls.append(url)
+        if len(calls) < 3:
+            raise OSError("HTTP 403")
+        return PAGE
+    s = copy.deepcopy(S)
+    assert story.check(s, "2026-12-30", C, "2026-12-29", "2026-12-29", fetch=flaky) == []
+    assert len(calls) == 3 and "unopened" not in s
+
+    def blocked(url):
+        raise OSError("HTTP 403")
+    s = copy.deepcopy(S)
+    assert story.check(s, "2026-12-30", C, "2026-12-29", "2026-12-29", fetch=blocked)
+    assert s["unopened"] == ["news.example.com HTTP 403"]
 
 
 def test_problem_text_never_contains_the_story():
