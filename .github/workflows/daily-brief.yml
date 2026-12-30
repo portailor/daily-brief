@@ -341,7 +341,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: portailor/hachani-anim
-          token: ${{ secrets.HACHANI_ANIM_TOKEN }}
+          ssh-key: ${{ secrets.STORY_DEPLOY_KEY }}
           path: story
           sparse-checkout: 세줄브리프
           persist-credentials: false
