@@ -101,7 +101,7 @@ export function privacyPage(): string {
     `<h2>맡기는 곳과 해외 이전</h2>` +
     `<p>서비스를 하려면 필요해서, 아래 해외 회사에 정보를 맡겨요. 신청하거나 리포트를 열 때, 그리고 브리핑을 보낼 때 암호화된 인터넷 연결로 전달돼요.</p>` + list([
       `<b>Cloudflare, Inc.</b> (미국 회사, 아시아·태평양을 포함한 여러 나라의 데이터센터) — 위의 모든 항목. 사이트 운영과 저장. 위의 보관 기간까지. privacyquestions@cloudflare.com`,
-      `<b>Resend</b> (미국) — 메일 주소와 메일 내용. 메일 발송. 발송 뒤 30일. privacy@resend.com`,
+      `<b>Resend</b> (미국에 보관, 발송은 일본 도쿄) — 메일 주소와 메일 내용. 메일 발송. 발송 뒤 30일. privacy@resend.com`,
       `<b>GitHub, Inc.</b> (미국 등) — 메일 주소, 푸시 구독 주소, 열쇠. 발송 작업 실행. 작업이 끝날 때까지. dpo@github.com`,
       `<b>브라우저 회사의 푸시 서비스</b> (미국. 쓰는 브라우저에 따라 Google, Apple, Mozilla, Microsoft) — 푸시 구독 주소와 암호화된 알림 내용. 알림 전달. 알림을 끌 때까지.`,
     ]) +
