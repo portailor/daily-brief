@@ -49,6 +49,8 @@ def main(argv: list[str]) -> int:
         print("✗ 리포트에서 숫자를 읽지 못함")
         return 1
     bad = story.check(data, day, changes, kr, us)
+    if data.get("unopened"):
+        print("열지 못한 기사: " + ", ".join(data["unopened"]))
     print("검사 통과" if not bad else "검사에 걸림: " + ", ".join(bad))
     if "--check" in argv:
         return 1 if bad else 0

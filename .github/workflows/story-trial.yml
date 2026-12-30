@@ -49,4 +49,6 @@ jobs:
             sleep 30
           done
           [ -s report.html ] || { echo "::error::오늘 리포트가 아직 없음"; exit 1; }
-          python scripts/story_trial.py "story/세줄브리프/stories/$day.json" report.html
+          # 둘째 줄에 check 가 있으면 메일 없이 검사만 한다
+          only=; grep -q check story-trigger.txt && only=--check
+          python scripts/story_trial.py "story/세줄브리프/stories/$day.json" report.html $only
