@@ -13,6 +13,10 @@ delivery:
   # 같은 브리핑이 두 번 오는 셈이라 2026-09-22 에 껐다. 다시 받으려면 true.
   send_to_me: false
 
+subscribers:
+  # Resend 무료 일 한도 (12/29 공식 문서). 확인 메일도 같은 한도를 쓴다
+  mail_daily_limit: 100
+
 # ── 추적 지표 ────────────────────────────────────────────────
 instruments:
 

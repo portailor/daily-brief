@@ -33,7 +33,8 @@ from brief.render.terms import Glossary                         # noqa: E402
 from brief.score import scorer                                  # noqa: E402
 
 TPL_DIR = Path(__file__).resolve().parent / "templates"
-OUT_DIR = ROOT / "docs"
+# 공개 저장소(docs/)가 아니라 로컬 임시 폴더 — 리포트는 Worker 로 올린다
+OUT_DIR = ROOT / "data" / "site"
 
 WEEKDAY_KR = ["월", "화", "수", "목", "금", "토", "일"]
 

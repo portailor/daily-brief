@@ -14,12 +14,17 @@ uuid 는 `python brief/deliver/friends.py list` 로 확인한다.
 
 발송 한도(카카오 문서): 검수 전에는 하루 30건. 한 번에 최대 5명.
 연락이 닿지 않아도 동화님 본인 발송은 막지 않는다 — 친구 발송 실패는 경고로만 남긴다.
+
+친구마다 링크가 다르다(개인 열쇠 `?k=`). 그래서 묶음 대신 한 명씩 보낸다.
+열쇠는 friends.json 의 "key" 에만 있다(CI 에서는 Secret KAKAO_FRIENDS).
+열쇠가 든 링크는 문제 설명·로그에 절대 넣지 않는다.
 """
 from __future__ import annotations
 
 import json
 import sys
 from pathlib import Path
+from typing import Callable
 
 import requests
 
@@ -34,8 +39,8 @@ TOKEN_URL = "https://kauth.kakao.com/oauth/token"
 INVITE_REDIRECT = "https://portailor.github.io/daily-brief/invite.html"
 LIST_URL = "https://kapi.kakao.com/v1/api/talk/friends"
 SEND_URL = "https://kapi.kakao.com/v1/api/talk/friends/message/default/send"
-MAX_RECEIVERS = 5           # 카카오 제한: 한 요청에 최대 5명
 NL = chr(10)
+NO_KEY = "열쇠 없음:"       # problems 중 이것으로 시작하는 건 실패가 아니라 안내(보내기는 됨)
 
 
 def fetch_friends(access_token: str) -> list[dict]:
@@ -109,49 +114,73 @@ def load_recipients() -> list[dict]:
     return [f for f in data.get("recipients", []) if f.get("uuid")]
 
 
-def send_to_friends(text: str, link_url: str | None = None,
+def _hide(text: str, secrets: list[str]) -> str:
+    """응답 본문·오류 문구에 링크나 열쇠가 섞여 돌아와도 가린다."""
+    for sec in secrets:
+        if sec:
+            text = text.replace(sec, "(링크)")
+    return text
+
+
+def send_to_friends(text: str, link_for: Callable[[dict], str | None],
                     button_title: str = "전체 브리핑 보기",
                     access_token: str | None = None) -> tuple[list[str], list[str]]:
-    """등록된 친구들에게 같은 메시지를 보낸다. (보낸 이름들, 문제 설명들)"""
+    """등록된 친구들에게 같은 본문을 한 명씩, 각자의 링크로 보낸다. (보낸 이름들, 문제 설명들)
+
+    link_for(친구) 가 그 사람 링크를 돌려준다. None 이면 링크 없이 보낸다.
+    열쇠 없는 친구도 보내되(열쇠 없는 링크 = 소개 화면) 문제에 "열쇠 없음: 이름" 을 남긴다.
+    """
     people = load_recipients()
     if not people:
         return [], []
 
     token = access_token or refresh_access_token()
-    template: dict = {"object_type": "text", "text": text}
-    if link_url:
-        template["link"] = {"web_url": link_url, "mobile_web_url": link_url}
-        template["button_title"] = button_title
-    else:
-        template["link"] = {}
-
-    by_uuid = {p["uuid"]: p.get("name") or p["uuid"][:8] for p in people}
     sent: list[str] = []
     problems: list[str] = []
 
-    for i in range(0, len(people), MAX_RECEIVERS):
-        chunk = [p["uuid"] for p in people[i:i + MAX_RECEIVERS]]
+    for p in people:
+        uuid = p["uuid"]
+        name = p.get("name") or uuid[:8]
+        link_url = link_for(p)
+        key = str(p.get("key") or "").strip()
+
+        template: dict = {"object_type": "text", "text": text}
+        if link_url:
+            template["link"] = {"web_url": link_url, "mobile_web_url": link_url}
+            template["button_title"] = button_title
+            if not key:
+                problems.append(f"{NO_KEY} {name}")
+        else:
+            template["link"] = {}
+        secrets = [link_url or "", key]
+
         try:
             res = with_retry(lambda: requests.post(
                 SEND_URL,
                 headers={"Authorization": f"Bearer {token}"},
-                data={"receiver_uuids": json.dumps(chunk),
+                data={"receiver_uuids": json.dumps([uuid]),
                       "template_object": json.dumps(template, ensure_ascii=False)},
                 timeout=20), label="카카오 친구 발송")
         except Exception as exc:                                  # noqa: BLE001
-            problems.append(f"{', '.join(by_uuid[u] for u in chunk)}: {type(exc).__name__}")
+            # 예외 문구에는 보낸 내용이 섞일 수 있어 종류만 남긴다
+            problems.append(f"{name}: {type(exc).__name__}")
             continue
 
         if res.status_code != 200:
-            problems.append(f"{', '.join(by_uuid[u] for u in chunk)}: "
-                            f"[{res.status_code}] {res.text[:120]}")
+            problems.append(f"{name}: [{res.status_code}] {_hide(res.text, secrets)[:120]}")
             continue
 
-        body = res.json()
-        sent += [by_uuid.get(u, u) for u in body.get("successful_receiver_uuids", [])]
+        try:
+            body = res.json()
+        except ValueError:
+            # 한 사람 응답이 이상해도 나머지 친구에게는 계속 보낸다
+            problems.append(f"{name}: [{res.status_code}] JSON 이 아닌 응답")
+            continue
+        if uuid in (body.get("successful_receiver_uuids") or []):
+            sent.append(name)
         for f in body.get("failure_info", []) or []:
-            who = ", ".join(by_uuid.get(u, u) for u in f.get("receiver_uuids", []))
-            problems.append(f"{who}: {f.get('msg', '알 수 없는 오류')}")
+            if uuid in (f.get("receiver_uuids") or []):
+                problems.append(f"{name}: {_hide(str(f.get('msg', '알 수 없는 오류')), secrets)}")
 
     return sent, problems
 
@@ -196,7 +225,7 @@ if __name__ == "__main__":
             "✅ 경제 브리핑 연결 테스트\n\n"
             "이 메시지가 보이면 발송 경로가 정상입니다.\n"
             "내일 아침부터 매일 브리핑이 도착합니다.",
-            link_url="https://portailor.github.io/daily-brief/")
+            link_for=lambda p: "https://sejulbrief.com/")
         print(f"✓ 발송: {', '.join(sent) if sent else '없음'}")
         for p in problems:
             print(f"✗ {p}", file=sys.stderr)

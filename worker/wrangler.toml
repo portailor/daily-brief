@@ -1,0 +1,24 @@
+name = "sejulbrief"
+main = "src/index.ts"
+compatibility_date = "2026-01-01"
+
+# 실제 D1·KV id 는 Cloudflare 계정을 만든 뒤 배포할 때 채운다 (지금은 자리표시자).
+[[d1_databases]]
+binding = "DB"
+database_name = "sejulbrief"
+database_id = "00000000-0000-0000-0000-000000000000"
+
+[[kv_namespaces]]
+binding = "REPORTS"
+id = "00000000000000000000000000000000"
+
+[assets]
+directory = "./public"
+
+[[routes]]
+pattern = "sejulbrief.com"
+custom_domain = true
+
+# 비밀값(COOKIE_SECRET, ADMIN_TOKEN, VAPID_PUBLIC_KEY, RESEND_API_KEY)은 여기 두지 않는다.
+[vars]
+SITE = "https://sejulbrief.com"

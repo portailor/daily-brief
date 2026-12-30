@@ -3,8 +3,10 @@
   python run.py                전체: 수집 → 계산 → 채점 → 리포트 → 발행 → 발송
   python run.py --no-send      발송 없이 리포트까지만
   python run.py --send-only    만들어 둔 메시지(outbox)만 발송
+  python run.py --upload-only  만들어 둔 리포트(data/site)만 Worker 로 올리기
+                 (--alert-on-failure 를 붙이면 실패할 때 동화님께 카톡 한 줄)
   python run.py --no-fetch     수집 없이 기존 데이터로
-  python run.py --no-publish   웹 발행 없이
+  python run.py --no-publish   업로드·커밋 없이
   python run.py --weekly       요일과 상관없이 주간 정리로
   python run.py --force        일요일에도 실행
 
@@ -28,8 +30,9 @@ import os
 import sys
 import time
 import traceback
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
+from urllib.parse import quote, urlsplit, urlunsplit
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
@@ -38,6 +41,7 @@ from brief import clock, db                             # noqa: E402
 from brief.collect import results as results_mod  # noqa: E402
 from brief.analyze import metrics                       # noqa: E402
 from brief.collect import crypto, detail, flows, housing, macro, market, realestate  # noqa: E402
+from brief.deliver import subscribers                   # noqa: E402
 from brief.render import kakao_text, report             # noqa: E402
 
 LOG_PATH = ROOT / "data" / "run.log"
@@ -79,7 +83,7 @@ def _write_json(path: Path, data: dict) -> None:
 def sync_before_publish() -> bool:
     """발행할 실행이라면, 파일을 새로 만들기 '전에' 원격을 받아 둔다.
 
-    클라우드가 매일 아침 docs/ 와 기록 파일을 커밋한다. 로컬에서 먼저 파일을
+    클라우드가 매일 아침 기록 파일을 커밋한다. 로컬에서 먼저 파일을
     다시 만든 뒤에 받으면 같은 파일끼리 충돌한다(2026-09-15 실제로 발생).
     """
     import subprocess
@@ -89,11 +93,10 @@ def sync_before_publish() -> bool:
 
     if run_git("rev-parse", "--git-dir").returncode != 0:
         return True
-    tracked = ["docs", "data/predictions.csv", "data/state.json", "data/seoul_highs.json"]
+    tracked = ["data/predictions.csv", "data/state.json", "data/seoul_highs.json"]
     if run_git("status", "--porcelain", "--", *tracked).stdout.strip():
         # 이전 로컬 실행이 남긴 결과물 — 어차피 이번 실행에서 다시 만든다
         run_git("checkout", "--", *tracked)
-        run_git("clean", "-fdq", "--", "docs")
     res = run_git("pull", "--rebase", "-q", "origin", "main")
     if res.returncode != 0:
         run_git("rebase", "--abort")
@@ -103,7 +106,10 @@ def sync_before_publish() -> bool:
 
 
 def publish(message: str) -> bool:
-    """리포트를 GitHub Pages 에 올린다 (로컬 실행용 — 클라우드는 워크플로우가 커밋한다)."""
+    """기록 파일을 커밋·푸시한다 (로컬 실행용 — 클라우드는 워크플로우가 커밋한다).
+
+    리포트 자체는 Worker 로 올린다(upload_only). 공개 저장소에는 더 올리지 않는다.
+    """
     import subprocess
 
     def git(*a, timeout=90):
@@ -127,11 +133,10 @@ def publish(message: str) -> bool:
         log("△ 브랜치에 있지 않아(detached HEAD) 발행을 건너뜁니다.")
         return False
 
-
-    git("add", "docs", "data/predictions.csv", "data/state.json",
+    git("add", "data/predictions.csv", "data/state.json",
         *(["data/seoul_highs.json"] if (ROOT / "data" / "seoul_highs.json").exists() else []))
     if not git("diff", "--cached", "--quiet").returncode:
-        log("  리포트 변경 없음 — 발행 생략")
+        log("  기록 파일 변경 없음 — 커밋 생략")
         return True
 
     res = git("commit", "-m", message)
@@ -144,29 +149,89 @@ def publish(message: str) -> bool:
         log(f"△ 푸시 실패: {res.stderr.strip()[:160]}")
         return False
 
-    log("✓ GitHub Pages 발행 완료")
+    log("✓ 기록 파일 발행 완료")
     return True
 
 
-def wait_until_live(url: str, build_id: str, timeout_s: int = 300) -> bool:
-    """방금 만든 페이지가 웹에 반영될 때까지 기다린다. GitHub Pages 배포는 보통 30~90초.
+def wait_until_live(date: str, build_id: str, timeout_s: int = 300) -> bool:
+    """방금 올린 리포트가 Worker 에 반영될 때까지 기다린다.
 
-    응답 코드 200 만 보면 안 된다. 같은 날짜 페이지가 이미 올라가 있으면
-    옛 내용으로도 200 이 나온다. 페이지에 심어 둔 빌드 번호가 맞는지 본다.
+    같은 날짜 리포트가 이미 올라가 있을 수 있어, 올라가 있다는 것만으로는 안 된다.
+    Worker 가 기억하는 빌드 번호가 방금 만든 것과 같은지 본다.
     """
-    import requests
-
+    if not subscribers.configured():
+        # 토큰이 없으면 확인이 영원히 불가능하다. 300초를 허비하지 않는다.
+        log("△ 관리 토큰(SITE_ADMIN_TOKEN)이 없어 리포트 반영 확인을 건너뜁니다")
+        return False
     deadline = time.time() + timeout_s
+    conn_fails = 0
     while time.time() < deadline:
         try:
-            # 쿼리를 붙여 CDN 캐시를 우회한다
-            res = requests.get(f"{url}?check={int(time.time())}", timeout=10)
-            if res.status_code == 200 and build_id in res.text:
+            if subscribers.report_build_id(date) == build_id:
                 return True
-        except requests.RequestException:
-            pass
+            conn_fails = 0
+        except Exception as exc:                          # noqa: BLE001
+            # 확인은 덤이다 — 이상한 응답으로 카톡 발송이 막히면 안 된다.
+            # 메시지에 주소가 섞일 수 있어 종류만 남긴다.
+            log(f"  반영 확인 응답 이상 ({type(exc).__name__})")
+            status = getattr(exc, "status", None)
+            # 4xx(토큰 틀림 등)는 기다려도 안 바뀐다. 연결이 두 번 연달아 안 되면 Worker 가 멈춘 것.
+            # 어느 쪽이든 5분을 허비하지 말고 바로 보낸다 (친구 카톡이 늦어지는 쪽이 더 나쁘다).
+            if isinstance(status, int) and 400 <= status < 500:
+                return False
+            if isinstance(exc, subscribers.SubscriberApiError) and status is None:
+                conn_fails += 1
+                if conn_fails >= 2:
+                    return False
+            else:
+                conn_fails = 0
         time.sleep(10)
     return False
+
+
+UPLOAD_FAILED_ALERT = "리포트 업로드 실패 — 링크가 열리지 않을 수 있어요"
+
+
+def upload_only(alert_on_failure: bool = False) -> int:
+    """data/site 의 리포트를 Worker 로 올린다. 이미 올라가 있어 건너뛰라고 표시됐으면 아무것도 안 한다.
+
+    alert_on_failure: 발송 직전 두 번째 시도용. 그래도 실패하면 동화님께 알린다 —
+    친구들 링크가 하루 종일 404 가 되는데 아무도 모르는 일을 막는다. 알림에 주소·열쇠는 넣지 않는다.
+    """
+    try:
+        rc = _upload_only()
+    except Exception as exc:                              # noqa: BLE001
+        # 예외 문자열에 주소가 들어갈 수 있어 종류만 남긴다
+        log(f"✗ 리포트 업로드 실패 ({type(exc).__name__})")
+        rc = 1
+    if rc and alert_on_failure:
+        _alert_owner(UPLOAD_FAILED_ALERT)
+    return rc
+
+
+def _upload_only() -> int:
+    box = _read_json(OUTBOX)
+    if box.get("skip"):
+        log("오늘은 리포트가 없는 날입니다 — 업로드 생략")
+        return 0
+    date, build_id = box.get("brief_date"), box.get("build_id")
+    if not date or not build_id:
+        log("✗ 올릴 리포트 정보(outbox)가 없습니다. 먼저 생성 단계를 실행하세요.")
+        return 1
+    if box.get("upload") is False:
+        log(f"  이미 올라가 있는 오늘 리포트를 그대로 둡니다 (빌드 {build_id}) — 업로드 생략")
+        return 0
+    page = report.OUT_DIR / f"{date}.html"
+    if not page.exists():
+        log(f"✗ 리포트 파일이 없습니다: {page}")
+        return 1
+    try:
+        subscribers.upload_report(date, page.read_text(encoding="utf-8"), build_id)
+    except subscribers.SubscriberApiError as exc:
+        log(f"✗ 리포트 업로드 실패: {exc}")
+        return 1
+    log(f"✓ 리포트 업로드 완료: {date}")
+    return 0
 
 
 # ─────────────────────────────────────────────────────────────
@@ -179,14 +244,13 @@ def _git(*a):
                           encoding="utf-8", errors="replace")
 
 
-def _published_today(page_name: str) -> bool:
-    """오늘 날짜 페이지가 이미 커밋돼 있는가 (= 앞서 게시됐는가)."""
-    return _git("cat-file", "-e", f"HEAD:docs/{page_name}").returncode == 0
-
-
-def restore_published(page_name: str) -> None:
-    """방금 만든 페이지를 버리고 커밋돼 있던 오늘 페이지로 되돌린다."""
-    _git("checkout", "HEAD", "--", f"docs/{page_name}", "docs/index.html")
+def _published_today(date: str) -> str | None:
+    """오늘 리포트가 Worker 에 이미 올라가 있으면 그 빌드 번호. 없거나 확인 불가면 None."""
+    try:
+        return subscribers.report_build_id(date)
+    except Exception as exc:                              # noqa: BLE001
+        log(f"△ 올라간 리포트를 확인하지 못했습니다 ({type(exc).__name__})")
+        return None
 
 
 def generate(args) -> int:
@@ -311,9 +375,14 @@ def generate(args) -> int:
     # 더 빈약한 페이지로 덮어쓰지 않는다. (9/22 오후 수동 실행에서 KRX 응답이 비어
     # 종목·업종·외국인 매매 칸이 빠진 페이지가 아침 페이지를 덮었다.)
     # 오늘 첫 실행이라 비교할 페이지가 없으면, 빠진 게 있어도 그대로 게시한다.
+    # 이제 게시 장소는 Worker 다 — 덮어쓰지 않으려면 업로드를 건너뛰고, 발송 단계가
+    # 올라가 있는 빌드 번호로 반영을 확인하게 한다.
     critical = [f for f in failures if any(k in f for k in ("한국 지수", "수급", "상세", "시세"))]
-    if critical and _published_today(payload["page_name"]):
-        restore_published(payload["page_name"])
+    upload = True
+    build_id = payload["build_id"]
+    remote = _published_today(today.isoformat()) if critical else None
+    if remote:
+        upload, build_id = False, remote
         log(f"△ 핵심 수집 실패({', '.join(critical)}) — 이미 게시된 오늘 페이지를 그대로 둡니다")
     log(f"✓ 리포트: {path.parent / payload['page_name']}")
     log(f"  {payload['basis']}")
@@ -351,8 +420,8 @@ def generate(args) -> int:
         message = kakao_text.build_no_new_data(payload, today.weekday())
         log(f"  새 거래 데이터 없음 (지난 브리핑 {state.get('brief_date')}) — 안내만 보냅니다")
 
-    base = macro._load_env().get("REPORT_BASE_URL", "").strip()
-    link = (base.rstrip("/") + "/" + payload["page_name"]) if base else None
+    # 열쇠 없는 주소. 사람별 열쇠 링크는 발송할 때 붙인다.
+    link = subscribers.report_link(today.isoformat(), None)
 
     # 쇼츠 — 카톡과 같은 내용을 캐릭터가 읽는 영상. 올리기는 발송 단계에서 한다.
     # 새 거래가 없는 날(안내만 보내는 날)은 만들지 않는다.
@@ -379,7 +448,7 @@ def generate(args) -> int:
             log(f"✓ 경제 용어 쇼츠: {term_shorts['path']} ({slot} 공개 예정)")
 
     _write_json(OUTBOX, {"message": message, "link": link,
-                         "build_id": payload["build_id"],
+                         "build_id": build_id, "upload": upload,
                          "brief_date": today.isoformat(), "is_new": is_new,
                          # 수집 없이(--no-fetch) 만든 것은 옛 데이터일 수 있는 미리보기다.
                          # 9/21, 로컬 미리보기를 오늘 것으로 알고 친구에게 보냈다가 숫자가
@@ -515,6 +584,14 @@ def upload_queued(box: dict, shorts: dict, sc: dict) -> None:
 SEND_NOBODY = 75   # 아무에게도 못 보냄 — 한 곳이라도 갔으면 0 이라 다시 보낼 일이 없다
 
 
+def _with_version(url: str, build_id: str) -> str:
+    """주소 끝에 v=빌드번호. 이미 ?k= 가 있으면 & 로 잇는다(? 가 두 번 생기지 않게).
+    폰 브라우저가 예전에 연 페이지를 캐시해 둔 경우를 피하려는 값이다."""
+    parts = urlsplit(url)
+    v = f"v={quote(build_id or '', safe='')}"
+    return urlunsplit(parts._replace(query=f"{parts.query}&{v}" if parts.query else v))
+
+
 def send() -> int:
     box = _read_json(OUTBOX)
     if box.get("skip"):
@@ -528,15 +605,24 @@ def send() -> int:
             "옛 숫자일 수 있습니다. 수집부터 다시 돌리세요.")
         return 1
 
-    link = box.get("link")
+    # 링크는 받는 곳마다 다르다. 로그에는 열쇠 없는 link 만 남긴다 — 열쇠 링크는 절대 찍지 않는다.
+    date, build_id = box.get("brief_date", ""), box.get("build_id", "")
+    link = box.get("link")                                # 열쇠 없는 주소
+    plain = None                                          # 열쇠 없는 주소 + v= (옛 메일 수신자용)
     if link:
-        if wait_until_live(link, box.get("build_id", "")):
+        if wait_until_live(date, build_id):
             log(f"✓ 새 리포트 반영 확인: {link}")
         else:
             # 반영이 늦어도 본문은 보낸다. 몇 분 뒤면 새 내용으로 열린다.
             log(f"△ 새 리포트가 아직 반영되지 않았지만 발송합니다: {link}")
-        # 폰 브라우저가 예전에 연 페이지를 캐시해 둔 경우를 피한다
-        link = f"{link}?v={box.get('build_id', '')}"
+        plain = _with_version(link, build_id)
+
+    def keyed(key: str | None) -> str | None:
+        """사람별 열쇠 링크. 열쇠가 없으면 열쇠 없는 링크(소개 화면)."""
+        if not link:
+            return None
+        key = (key or "").strip() or None
+        return _with_version(subscribers.report_link(date, key), build_id) if key else plain
 
     # 누구에게 보내나. '나에게 보내기'는 끌 수 있다 — 동화님이 친구들에게 보낸 메시지를
     # 자기 카톡에서 그대로 보게 되어, 같은 브리핑이 두 번 오는 셈이라 9/22 에 껐다.
@@ -548,12 +634,17 @@ def send() -> int:
     delivered = 0      # 한 곳이라도 가면 '오늘 보냄'으로 기록한다
 
     if to_me:
+        owner_key = subscribers.owner_key()
+        if link and not owner_key:
+            log("동화님 열쇠 없음")                        # 값은 찍지 않는다
         try:
-            kakao.send_text(box["message"], link_url=link, button_title="전체 브리핑 보기")
+            kakao.send_text(box["message"], link_url=keyed(owner_key),
+                            button_title="전체 브리핑 보기")
             log("✓ 카카오톡 1건 발송 (나에게)")
             delivered += 1
         except Exception as exc:                          # noqa: BLE001
-            log(f"✗ 카카오 발송 실패 (나에게): {exc}")
+            why = str(exc).replace(owner_key, "(열쇠)") if owner_key else str(exc)
+            log(f"✗ 카카오 발송 실패 (나에게): {why}")
     else:
         log("  나에게 보내기 꺼짐 (settings.yaml delivery.send_to_me)")
 
@@ -561,19 +652,25 @@ def send() -> int:
     if friends.load_recipients():
         try:
             sent, problems = friends.send_to_friends(
-                box["message"], link_url=link, button_title="전체 브리핑 보기")
+                box["message"], link_for=lambda p: keyed(p.get("key")),
+                button_title="전체 브리핑 보기")
             if sent:
                 log(f"✓ 카카오톡 {len(sent)}건 발송 (친구: {', '.join(sent)})")
                 delivered += len(sent)
             for why in problems:
-                log(f"△ 친구 발송 실패 — {why}")
+                # 열쇠 없음은 실패가 아니다 — 메시지는 열쇠 없는 링크로 이미 갔다
+                if why.startswith(friends.NO_KEY):
+                    log(f"△ 친구 링크 — {why}")
+                else:
+                    log(f"△ 친구 발송 실패 — {why}")
         except Exception as exc:                          # noqa: BLE001
             log(f"✗ 친구 발송 실패: {exc}")
 
     # 이메일 — 카카오 친구 발송은 받는 사람이 카카오디벨로퍼스 가입과 팀원 수락을
     # 해야 해서, 그게 어려운 사람에게는 메일로 보낸다.
+    # 받는 사람이 누군지 모르는 옛 경로라 열쇠 없는 링크만 — 동화님 열쇠가 남에게 가면 안 된다.
     if mailer.recipients():
-        sent, problem = mailer.send(box["message"], link=link,
+        sent, problem = mailer.send(box["message"], link=plain,
                                     payload={"dashboard": box.get("dashboard", []),
                                              "detail": box.get("detail", {})},
                                     subject=f"경제 브리핑 {box.get('brief_date', '')}")
@@ -601,10 +698,169 @@ def send() -> int:
     return 0
 
 
+def _mail_daily_limit() -> int | None:
+    import yaml                                           # noqa: PLC0415
+    cfg = yaml.safe_load((ROOT / "config" / "settings.yaml").read_text(encoding="utf-8")) or {}
+    limit = (cfg.get("subscribers") or {}).get("mail_daily_limit")
+    return limit if isinstance(limit, int) and limit > 0 else None
+
+
+def _alert_owner(text: str) -> None:
+    """동화님께 한 줄. delivery.send_to_me 와 무관 — 그 값은 브리핑 사본만 정한다."""
+    from brief.deliver import kakao                       # noqa: PLC0415
+    try:
+        kakao.send_text(text)
+    except Exception as exc:                              # noqa: BLE001
+        log(f"△ 알림 전송 실패 ({type(exc).__name__})")
+
+
+SHARE_ALERT_MAX_MESSAGES = 3
+
+
+def _share_alert_texts(day: str, rows: list[dict]) -> list[str]:
+    """열쇠 공유 의심 알림. 카톡 한 통 200자 제한에 맞춰 나누고, 너무 많으면 앞의 몇 통만."""
+    from brief.deliver import kakao                       # noqa: PLC0415
+    limit = kakao.TEXT_LIMIT
+    lines = []
+    for r in rows:
+        name = str(r.get("name") or "")[:20]
+        lines.append(f"{r.get('id', '?')}{' ' + name if name else ''} {r.get('count', '?')}회")
+    head = (f"열쇠 공유 의심 {len(rows)}건 ({day})\n"
+            f"끊기: python scripts/subscriber_admin.py revoke <id>")
+    texts, cur = [], head
+    for line in lines:
+        if len(cur) + 1 + len(line) > limit:
+            texts.append(cur)
+            cur = line[:limit]
+        else:
+            cur = f"{cur}\n{line}"
+    texts.append(cur)
+    if len(texts) > SHARE_ALERT_MAX_MESSAGES:
+        texts = texts[:SHARE_ALERT_MAX_MESSAGES]
+        texts[-1] = texts[-1][:limit - 40] + f"\n… 나머지: GET /admin/alerts/{day}"
+    return texts
+
+
+def send_subscribers() -> int:
+    """구독자(웹 푸시·메일) 발송. 친구 카톡 발송(send)과 완전히 별개다.
+    로그에는 숫자만 — 주소·열쇠·이름을 남기지 않는다."""
+    box = _read_json(OUTBOX)
+    if box.get("skip"):
+        log("오늘은 발송하지 않는 날입니다")
+        return 0
+    if not box.get("message"):
+        log("✗ 보낼 메시지가 없습니다. 먼저 생성 단계를 실행하세요.")
+        return 1
+    if box.get("fetched") is False:
+        log("✗ 데이터를 새로 받지 않은(--no-fetch) 미리보기라 구독자에게 보내지 않습니다.")
+        return 1
+    if not subscribers.configured():
+        log("구독자 발송 설정 없음 — 건너뜁니다")
+        return 0
+
+    from brief.deliver import newsletter, webpush         # noqa: PLC0415
+    date = box.get("brief_date", "")
+    # 확인이 안 되면 보내지 않는다: 두 번 가는 것이 한 번 빠지는 것보다 나쁘고, 빠진 건 재실행으로 메운다
+    try:
+        if subscribers.already_sent(date):
+            log("구독자 발송은 이미 끝났습니다")
+            return 0
+        recs = subscribers.recipients()
+    except Exception as exc:                              # noqa: BLE001
+        log(f"✗ 구독자 확인 실패 ({type(exc).__name__}) — 발송하지 않습니다")
+        return 1
+
+    problems = 0
+    attempted = False
+    push_sent = mail_sent = 0
+    push_gone_n = 0
+    push_total = sum(1 for r in recs if r.get("push"))
+    mail_total = sum(1 for r in recs if r.get("email"))
+
+    if webpush.configured():
+        attempted = True
+        try:
+            push_sent, gone, probs = webpush.send_all(recs, webpush.push_content(box["message"], date))
+            push_gone_n = len(gone)
+            problems += len(probs)
+            if gone:
+                try:
+                    subscribers.push_gone(gone)
+                except Exception as exc:                  # noqa: BLE001
+                    problems += 1
+                    log(f"△ 만료 푸시 정리 실패 ({type(exc).__name__})")
+        except Exception as exc:                          # noqa: BLE001
+            problems += 1
+            log(f"△ 푸시 발송 중단 ({type(exc).__name__})")
+    else:
+        log("푸시 키 없음 — 푸시는 건너뜁니다")
+
+    if newsletter.configured():
+        attempted = True
+        try:
+            mail_sent, probs = newsletter.send_all(
+                recs, box["message"], date,
+                {"dashboard": box.get("dashboard", []), "detail": box.get("detail", {})})
+            problems += len(probs)
+        except Exception as exc:                          # noqa: BLE001
+            problems += 1
+            log(f"△ 메일 발송 중단 ({type(exc).__name__})")
+    else:
+        log("메일 키 없음 — 메일은 건너뜁니다")
+
+    log(f"구독자 발송: 푸시 {push_sent}명, 메일 {mail_sent}명, 문제 {problems}건")
+
+    # 받을 사람이 있는데 한 통도 못 보낸 채널(키 틀림·429·렌더 오류·전부 실패·키 없음)은
+    # 동화님께 숫자만 알린다. 만료(410)로 빠진 푸시는 정상 정리라 받을 사람에서 뺀다.
+    push_failed = push_total - push_gone_n > 0 and push_sent == 0
+    mail_failed = mail_total > 0 and mail_sent == 0
+    if push_failed or mail_failed:
+        log("✗ 구독자 발송 실패 채널 있음 — 동화님께 알립니다")
+        _alert_owner(f"구독자 발송 실패: 푸시 {push_sent}/{push_total}, 메일 {mail_sent}/{mail_total}")
+
+    if attempted:
+        # 보낸 뒤에만 기록 — 기록이 먼저면 발송이 실패해도 재시도가 막힌다.
+        # 한 채널이 통째로 실패해도 기록한다: 다시 돌리면 성공한 채널이 두 번 가는데, 두 번 가는 것이
+        # 한 번 빠지는 것보다 나쁘다. 그날은 재실행으로 메울 수 없고 위 알림이 대책이다.
+        # 손으로 메우는 법: 원인(키 등)을 고친 뒤
+        #   1) cd worker && npx wrangler d1 execute sejulbrief --remote --command "DELETE FROM sends WHERE day='<날짜>'"
+        #   2) 실패한 채널의 키만 넣은 config/.env 로(다른 채널 키는 빼서 건너뛰게) python run.py --send-subscribers
+        try:
+            subscribers.mark_sent(date)
+        except Exception as exc:                          # noqa: BLE001
+            log(f"✗ 발송 기록 실패 ({type(exc).__name__})")
+            return 1
+
+    # 거절은 한국 날짜별로 센다. 07:30 에는 오늘 것이 거의 비어 있으니(링크는 보낸 뒤에 눌린다)
+    # 하루를 다 센 전날 것을 본다 (R29).
+    day = (clock.today_kst() - timedelta(days=1)).isoformat()
+    try:
+        rows = subscribers.alerts(day)
+    except Exception as exc:                              # noqa: BLE001
+        rows = []
+        log(f"△ 열쇠 공유 집계 실패 ({type(exc).__name__})")
+    if rows:
+        # 공개 로그에는 숫자만. id·이름은 동화님 카톡에만 (revoke 에 쓰도록).
+        log(f"열쇠 공유 의심 {len(rows)}건 ({day}) — 동화님께 알립니다")
+        for text in _share_alert_texts(day, rows):
+            _alert_owner(text)
+
+    limit = _mail_daily_limit()
+    if limit is None:
+        log("메일 일 한도 미설정 — 80% 점검 생략")
+    elif mail_sent * 5 >= limit * 4:
+        _alert_owner(f"메일 발송량 {mail_sent}/{limit}")
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="매일 경제 브리핑")
     ap.add_argument("--no-send", action="store_true", help="카카오 발송 생략")
     ap.add_argument("--send-only", action="store_true", help="만들어 둔 메시지만 발송")
+    ap.add_argument("--send-subscribers", action="store_true", help="구독자(웹 푸시·메일)에게만 발송")
+    ap.add_argument("--upload-only", action="store_true", help="만들어 둔 리포트만 Worker 로 올리기")
+    ap.add_argument("--alert-on-failure", action="store_true",
+                    help="--upload-only 가 실패하면 동화님께 카톡 알림")
     ap.add_argument("--no-fetch", action="store_true", help="수집 생략")
     ap.add_argument("--no-publish", action="store_true", help="GitHub 발행 생략")
     ap.add_argument("--weekly", action="store_true", help="요일과 상관없이 주간 정리")
@@ -613,6 +869,10 @@ def main() -> int:
 
     if args.send_only:
         return send()
+    if args.send_subscribers:
+        return send_subscribers()
+    if args.upload_only:
+        return upload_only(alert_on_failure=args.alert_on_failure)
 
     if not args.no_publish and not sync_before_publish():
         log("원격과 맞추지 못해 이번 실행은 발행하지 않습니다.")
@@ -625,7 +885,9 @@ def main() -> int:
         return 0
 
     if not args.no_publish:
-        step("리포트 발행", publish, f"브리핑 {clock.today_kst().isoformat()}")
+        # 리포트는 Worker 로, 기록 파일은 git 으로. 클라우드는 워크플로우가 따로 한다.
+        step("리포트 업로드", upload_only)
+        step("기록 발행", publish, f"브리핑 {clock.today_kst().isoformat()}")
 
     if args.no_send:
         log("발송 생략 (--no-send)")

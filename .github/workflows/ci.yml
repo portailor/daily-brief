@@ -31,7 +31,7 @@ jobs:
       # 테스트는 네트워크를 쓰지 않는다. yfinance·pykrx 같은 수집 계열은
       # 받지 않아도 되므로, 실제로 import 되는 것만 설치해 실행을 짧게 둔다.
       - name: 의존성 설치
-        run: pip install pandas numpy requests PyYAML Jinja2 Pillow exchange_calendars pytest
+        run: pip install pandas numpy requests PyYAML Jinja2 Pillow exchange_calendars pywebpush pytest
 
       - name: 테스트
         run: python -m pytest tests/ -q
@@ -47,10 +47,33 @@ jobs:
       # 공개 저장소다. 키가 한 번 올라가면 지워도 기록에 남는다.
       - name: 비밀 파일이 올라갔는지 확인
         run: |
-          leaked=$(git ls-files | grep -E '(^|/)\.env|kakao_token|friends\.json' || true)
+          leaked=$(git ls-files | grep -E '(^|/)\.env|(^|/)\.dev\.vars|kakao_token|friends\.json' || true)
           if [ -n "$leaked" ]; then
             echo "::error::비밀 파일이 커밋돼 있습니다:"
             echo "$leaked"
             exit 1
           fi
           echo "✓ 비밀 파일 없음"
+
+  # 구독 사이트(Cloudflare Worker). worker/ 만 바뀌어도 돌아야 하고 가볍기 때문에
+  # 경로 필터 없이 매번 돌린다 (필터 액션을 더 얹는 쪽이 오히려 복잡하다).
+  worker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22.19'    # vitest 풀이 Node 22.19 이상을 요구한다
+          cache: npm
+          cache-dependency-path: worker/package-lock.json
+
+      - name: 의존성 설치
+        working-directory: worker
+        run: npm ci
+
+      - name: Worker 테스트
+        working-directory: worker
+        run: npx vitest run

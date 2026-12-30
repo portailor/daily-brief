@@ -48,3 +48,10 @@ desktop.ini
 
 # 쇼츠 애니메이션 엔진 (워크플로가 비공개 저장소에서 받는다)
 anim/
+
+# Cloudflare Worker
+worker/node_modules/
+worker/.wrangler/
+# wrangler dev 비밀값 (ADMIN_TOKEN·COOKIE_SECRET 등)
+worker/.dev.vars
+.dev.vars*
