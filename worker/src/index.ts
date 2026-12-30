@@ -27,7 +27,13 @@ export default {
     let path: string;
     let date = "";
     try {
-      path = new URL(req.url).pathname;
+      const url = new URL(req.url);
+      // 암호화 안 된 주소(http)로 오면 https 로 돌린다. 메일 주소·코드가 그대로 오가지 않게.
+      if (url.protocol === "http:") {
+        url.protocol = "https:";
+        return new Response(null, { status: 308, headers: { location: url.toString(), "cache-control": "no-store" } });
+      }
+      path = url.pathname;
       const m = /^\/r\/([^/]+)$/.exec(path);
       if (m) {
         try { date = decodeURIComponent(m[1]); } catch { date = ""; }

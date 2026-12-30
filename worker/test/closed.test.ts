@@ -55,6 +55,12 @@ describe("closed signup", () => {
     expect((await push(cookie, { ...shut, TEST_CODE: "zzzz9999" })).status).toBe(403);
   });
 
+  it("test_http_goes_to_https", async () => {
+    const r = await worker.fetch(new Request("http://sejulbrief.com/privacy?a=1"), shut, {} as any);
+    expect(r.status).toBe(308);
+    expect(r.headers.get("location")).toBe("https://sejulbrief.com/privacy?a=1");
+  });
+
   it("test_open_needs_no_code", async () => {
     expect((await push("", { ...shut, SIGNUP: "open" })).status).toBe(200);
   });
