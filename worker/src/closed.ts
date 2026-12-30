@@ -4,7 +4,7 @@ import type { Env } from "./index";
 import { readCookie, safeEqual, signCookie } from "./crypto";
 import { getCookie, html, redirect } from "./gate";
 import { bodyField } from "./subscribe";
-import { closedPage } from "./pages";
+import { closedPage, introPage } from "./pages";
 
 const NAME = "db3_test";
 const secretOf = (env: Env) => `${env.COOKIE_SECRET}:test:${env.TEST_CODE}`;
@@ -13,6 +13,11 @@ export async function signupAllowed(req: Request, env: Env): Promise<boolean> {
   if (env.SIGNUP === "open") return true;
   if (!env.TEST_CODE) return false;
   return (await readCookie(getCookie(req, NAME), secretOf(env))) === "tester";
+}
+
+// 첫 화면이자, 열쇠 없이 리포트에 온 사람에게 보여 주는 화면.
+export async function frontPage(req: Request, env: Env): Promise<string> {
+  return (await signupAllowed(req, env)) ? introPage() : closedPage();
 }
 
 export async function handleTestCode(req: Request, env: Env): Promise<Response> {

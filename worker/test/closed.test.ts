@@ -55,6 +55,16 @@ describe("closed signup", () => {
     expect((await push(cookie, { ...shut, TEST_CODE: "zzzz9999" })).status).toBe(403);
   });
 
+  it("test_report_without_key_shows_closed_page", async () => {
+    await e.REPORTS.put("report:2026-12-30", "<p>본문</p>");
+    for (const path of ["/r/2026-12-30", "/archive"]) {
+      const t = await (await call(path)).text();
+      expect(t).toContain("준비 중");
+      expect(t).not.toContain("push-on");
+      expect(t).not.toContain("본문");
+    }
+  });
+
   it("test_http_goes_to_https", async () => {
     const r = await worker.fetch(new Request("http://sejulbrief.com/privacy?a=1"), shut, {} as any);
     expect(r.status).toBe(308);

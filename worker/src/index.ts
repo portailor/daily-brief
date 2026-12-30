@@ -1,6 +1,6 @@
 import { jsonResponse, handleReport, handleReportPost, handleArchive, handleSample } from "./gate";
-import { introPage, iosPage, notFoundPage, privacyPage, closedPage } from "./pages";
-import { signupAllowed, handleTestCode } from "./closed";
+import { iosPage, notFoundPage, privacyPage, closedPage } from "./pages";
+import { frontPage, signupAllowed, handleTestCode } from "./closed";
 import { handleAdmin } from "./admin";
 import {
   handlePushSubscribe, handlePushUnsubscribe, handleEmailSubscribe, handleRecoverRequest,
@@ -43,8 +43,7 @@ export default {
     }
     try {
       if (path === "/") {
-        const page = (await signupAllowed(req, env)) ? introPage() : closedPage();
-        return new Response(page, { headers: { ...HTML, "cache-control": "no-store" } });
+        return new Response(await frontPage(req, env), { headers: { ...HTML, "cache-control": "no-store" } });
       }
       if (req.method === "POST" && path === "/test") return await handleTestCode(req, env);
       if (req.method === "POST" && (path === "/api/push/subscribe" || path === "/api/email/subscribe") &&

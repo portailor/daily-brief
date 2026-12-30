@@ -1,7 +1,8 @@
 // 리포트 문지기: 열쇠·쿠키·기기 2대 제한·거절 집계.
 import type { Env } from "./index";
 import { newId, signCookie, readCookie } from "./crypto";
-import { interstitialPage, introPage, notFoundPage, rejectionPage } from "./pages";
+import { interstitialPage, notFoundPage, rejectionPage } from "./pages";
+import { frontPage } from "./closed";
 
 export const COOKIE_NAME = "db3_dev";
 export const COOKIE_ATTRS = "HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=34560000";
@@ -115,7 +116,7 @@ export async function handleReport(
   // 열쇠가 있어도 GET 은 등록하지 않는다: 메일 검사기·미리보기 봇이 자리를 먹지 못하게.
   // 열쇠는 HTML 에 넣지 않고 브라우저가 주소창에서 읽어 POST 로 보낸다.
   if (new URL(req.url).searchParams.get("k")) return html(interstitialPage(date));
-  return html(introPage());
+  return html(await frontPage(req, env));
 }
 
 // POST /r/<date> (body: k): 열쇠 판정과 기기 등록.
@@ -130,12 +131,12 @@ export async function handleReportPost(
     const v = (await req.formData()).get("k");
     if (typeof v === "string") k = v;
   } catch { /* 본문이 이상하면 열쇠 없음으로 */ }
-  if (!k) return html(introPage());
+  if (!k) return html(await frontPage(req, env));
 
   const sub = await env.DB.prepare(
     "SELECT id, unlimited, email, email_status FROM subscribers WHERE key = ? AND active = 1")
     .bind(k).first<{ id: string; unlimited: number; email: string | null; email_status: string | null }>();
-  if (!sub) return html(introPage());
+  if (!sub) return html(await frontPage(req, env));
 
   const reg = await registerDevice(env, sub.id, { limit: sub.unlimited === 1 ? null : MAX_DEVICES });
   if (reg) return redirect(303, `/r/${date}`, { "set-cookie": reg.setCookie });
@@ -147,7 +148,7 @@ export async function handleReportPost(
 }
 
 export async function handleArchive(req: Request, env: Env): Promise<Response> {
-  if (!(await deviceSubscriber(req, env))) return html(introPage());
+  if (!(await deviceSubscriber(req, env))) return html(await frontPage(req, env));
   const dates = (await reportIndex(env)).filter((d) => DATE_RE.test(d)).reverse();
   const items = dates.map((d) => `<li><a href="/r/${d}">${d}</a></li>`).join("");
   return html(`<!doctype html><html lang="ko"><head><meta charset="utf-8">` +
