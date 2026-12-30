@@ -53,7 +53,7 @@ def send_all(recipients: list[dict], message: str, date: str,
             unsub = UNSUB_URL.format(token)
             link = subscribers.report_link(date, r.get("key"))
             page = _with_footer(mailer.build_html(message, link, payload), unsub)
-            text = f"{message}\n\n전체 브리핑: {link}\n\n구독 취소: {unsub}"
+            text = f"{mailer.plain_text(message, payload)}\n\n전체 브리핑: {link}\n\n구독 취소: {unsub}"
             body = {"from": FROM, "to": [r["email"]], "subject": f"경제 브리핑 {date}",
                     "html": page, "text": text,
                     "headers": {"List-Unsubscribe": f"<{unsub}>",

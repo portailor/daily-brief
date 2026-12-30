@@ -42,7 +42,7 @@ from brief.collect import results as results_mod  # noqa: E402
 from brief.analyze import metrics                       # noqa: E402
 from brief.collect import crypto, detail, flows, housing, macro, market, realestate  # noqa: E402
 from brief.deliver import subscribers                   # noqa: E402
-from brief.render import kakao_text, report             # noqa: E402
+from brief.render import kakao_text, mail_text, report             # noqa: E402
 
 LOG_PATH = ROOT / "data" / "run.log"
 OUTBOX = ROOT / "data" / "outbox.json"
@@ -420,6 +420,14 @@ def generate(args) -> int:
         message = kakao_text.build_no_new_data(payload, today.weekday())
         log(f"  새 거래 데이터 없음 (지난 브리핑 {state.get('brief_date')}) — 안내만 보냅니다")
 
+    # 메일은 카톡보다 길게 쓴다. 휴장 안내만 하는 날은 비워 두어 카톡 문장을 그대로 쓴다.
+    mail_lines = None
+    if is_new:
+        make = mail_text.build_weekly if mode == "weekly" else mail_text.build
+        mail_lines, err = step("메일 문장", make, payload)
+        if err:
+            failures.append("메일 문장")
+
     # 열쇠 없는 주소. 사람별 열쇠 링크는 발송할 때 붙인다.
     link = subscribers.report_link(today.isoformat(), None)
 
@@ -454,7 +462,7 @@ def generate(args) -> int:
                          # 9/21, 로컬 미리보기를 오늘 것으로 알고 친구에게 보냈다가 숫자가
                          # 전부 틀렸다(코스피 주간 -3.26% → 실제 -0.23%). 보내지 못하게 막는다.
                          "fetched": not args.no_fetch,
-                         # 메일은 200자 제한이 없어 표와 상세도 함께 보낸다
+                         "mail_lines": mail_lines,
                          "dashboard": payload.get("dashboard", []),
                          "detail": payload.get("detail", {}),
                          "shorts": shorts, "term_shorts": term_shorts})
@@ -671,8 +679,7 @@ def send() -> int:
     # 받는 사람이 누군지 모르는 옛 경로라 열쇠 없는 링크만 — 동화님 열쇠가 남에게 가면 안 된다.
     if mailer.recipients():
         sent, problem = mailer.send(box["message"], link=plain,
-                                    payload={"dashboard": box.get("dashboard", []),
-                                             "detail": box.get("detail", {})},
+                                    payload={"mail_lines": box.get("mail_lines")},
                                     subject=f"경제 브리핑 {box.get('brief_date', '')}")
         if sent:
             log(f"✓ 이메일 발송: {', '.join(sent)}")
@@ -800,7 +807,7 @@ def send_subscribers() -> int:
         try:
             mail_sent, probs = newsletter.send_all(
                 recs, box["message"], date,
-                {"dashboard": box.get("dashboard", []), "detail": box.get("detail", {})})
+                {"mail_lines": box.get("mail_lines")})
             problems += len(probs)
         except Exception as exc:                          # noqa: BLE001
             problems += 1
