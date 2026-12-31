@@ -357,7 +357,9 @@ def generate(args) -> int:
     # 쇼츠 — 카톡과 같은 내용을 캐릭터가 읽는 영상. 올리기는 발송 단계에서 한다.
     # 새 거래가 없는 날(안내만 보내는 날)은 만들지 않는다.
     shorts = None
-    if is_new:
+    if is_new and not cfg_shorts().get("make", True):
+        log("  쇼츠 만들기 꺼짐 (settings.yaml shorts.make)")
+    elif is_new:
         shorts, err = step("쇼츠 영상", _make_shorts, payload, message,
                            weekly=(mode == "weekly"), link=link)
         if err:
