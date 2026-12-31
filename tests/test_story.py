@@ -119,14 +119,61 @@ def test_missing_or_bad_story_falls_back(monkeypatch, tmp_path):
     monkeypatch.setattr(run, "LOG_PATH", tmp_path / "run.log")
     box = {"brief_date": "2026-12-30", "kr_date": "2026-12-29", "us_date": "2026-12-29",
            "dashboard": [{"id": "KOSPI", "change": "+1.93%"}, {"id": "SPX", "change": "-0.34%"}]}
-    assert run._story_items(box) is None
+    assert run._story_parts(box) == {}
     d = tmp_path / "story" / "세줄브리프" / "stories"
     d.mkdir(parents=True)
     run._write_json(d / "2026-12-30.json", S)
     monkeypatch.setattr(story, "_check", lambda *a: ["걸림"])
-    assert run._story_items(box) is None
+    assert run._story_parts(box) == {}
     monkeypatch.setattr(story, "_check", lambda *a: [])
-    assert len(run._story_items(box)) == 3
+    assert len(run._story_parts(box)["story"]) == 3
+
+
+TQ = "한국거래소는 연말 휴장일인 30일 증시를 열지 않는다고 밝혔다"
+TODAY = {"text": "한국 증시는 연말 휴장이라 쉬어요.", "evidence": [{"name": "예시신문", "url": U, "quote": TQ}]}
+
+
+def with_today(**kw):
+    def change(s):
+        s["today"] = {**copy.deepcopy(TODAY), **kw}
+    return run_check(change, page=PAGE + TQ + "."
+                     + "내년 1월 30일에는 새 물가 지표가 나올 예정이라고 했다. 29일에는 미국에서 다른 물가 지표 발표가 있었다고 전했다.")
+
+
+def test_today_line_is_shown_when_article_names_the_day():
+    s, bad = with_today()
+    assert bad == [] and s["today"]["checked"] == [U]
+    p = story.mail_parts(s)
+    page = mailer.build_html("제목", "https://x/", p)
+    assert "오늘 볼 것" in page and "연말 휴장이라" in page
+    assert "오늘 볼 것: 한국 증시는" in mailer.plain_text("제목", p)
+
+
+@pytest.mark.parametrize("kw, why", [
+    ({"evidence": [{"name": "a", "url": U, "quote": "29일에는 미국에서 다른 물가 지표 발표가 있었다고 전했다. "}]}, "날짜"),
+    ({"evidence": [{"name": "a", "url": U, "quote": "내년 1월 30일에는 새 물가 지표가 나올 예정이라고 했다"}]}, "날짜"),
+    ({"evidence": []}, "날짜"),
+    ({"evidence": [{"name": "a", "url": U, "quote": "기사에 없는 30일 일정을 근거라고 적은 문장입니다"}]}, "기사에 없음"),
+    ({"text": "오후 9시에 한국 증시 소식이 나와요."}, "숫자"),
+    ({"text": "오늘 주식을 꼭 사세요. 좋은 날이에요."}, "표현"),
+    ({"text": "휴장"}, "길이"),
+    ({"text": None}, "형식"),
+])
+def test_bad_today_line_is_dropped_but_story_still_goes(kw, why):
+    s, bad = with_today(**kw)
+    assert bad == [] and s["today"] is None and why in s["today_dropped"]
+    page = mailer.build_html("제목", "https://x/", story.mail_parts(s))
+    assert "오늘 볼 것" not in page and ITEM["head"] in page
+
+
+def test_subject_is_the_lead_headline():
+    s, _ = run_check()
+    for i, x in enumerate(s["items"], 1):
+        s["items"][i - 1] = {**x, "head": f"{i}번\n제목"}
+    assert story.mail_parts(s)["subject"] == "2번 제목"
+    assert story.mail_parts({**s, "lead": 3})["subject"] == "3번 제목"
+    for wrong in (0, 9, "1", True, None):
+        assert story.mail_parts({**s, "lead": wrong})["subject"] == "2번 제목"
 
 
 def test_trial_reads_numbers_and_dates_from_report():

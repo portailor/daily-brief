@@ -52,6 +52,8 @@ def main(argv: list[str]) -> int:
     if data.get("unopened"):
         print("열지 못한 기사: " + ", ".join(data["unopened"]))
     print("검사 통과" if not bad else "검사에 걸림: " + ", ".join(bad))
+    if data.get("today_dropped"):
+        print("오늘 볼 것은 뺌: " + data["today_dropped"])
     if "--check" in argv:
         return 1 if bad else 0
 
@@ -66,7 +68,7 @@ def main(argv: list[str]) -> int:
         payload = {"mail_lines": ["오늘 AI가 쓴 글이 검사에 걸려서 보내지 않았어요.",
                                   "걸린 이유: " + ", ".join(bad)]}
     else:
-        payload = {"story": data["items"]}
+        payload = story.mail_parts(data)
     sent, problems = newsletter.send_all(recs, title, day, payload)
     print(f"시험 메일 {sent}통, 문제 {len(problems)}건")
     return 0 if sent == 1 else 1

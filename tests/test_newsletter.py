@@ -39,6 +39,15 @@ def test_newsletter_has_personal_link_and_unsubscribe(monkeypatch):
     assert body["headers"]["List-Unsubscribe-Post"] == "List-Unsubscribe=One-Click"
 
 
+def test_story_headline_becomes_the_subject(monkeypatch):
+    monkeypatch.setattr(macro, "_load_env", lambda: {"RESEND_API_KEY": "rk"})
+    got = []
+    monkeypatch.setattr(newsletter.requests, "post", lambda *a, **k: got.append(k["json"]) or Resp(200))
+    recs = [{"id": "1", "key": "K", "email": "a@x.com", "unsubscribe_token": "U"}]
+    newsletter.send_all(recs, "m", "2026-10-02", {"subject": "배터리주가 뛰었어요"})
+    assert got[0]["subject"] == "배터리주가 뛰었어요"
+
+
 def test_failed_mail_is_problem_and_loop_continues(monkeypatch):
     monkeypatch.setattr(macro, "_load_env", lambda: {"RESEND_API_KEY": "rk"})
     codes = iter([500, 200])
