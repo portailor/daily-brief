@@ -1,0 +1,48 @@
+name: 카톡 새 주소 시험
+# 동화님 '나에게 보내기' 한 통만. 친구 발송 코드는 부르지 않는다. 시험이 끝나면 지운다.
+on:
+  push:
+    branches: [story-trial]
+    paths: ['kakao-trigger.txt']
+permissions:
+  contents: read
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -q requests PyYAML pandas numpy
+      - name: 나에게 보내기
+        env:
+          K_ID: ${{ secrets.KAKAO_REST_API_KEY }}
+          K_SECRET: ${{ secrets.KAKAO_CLIENT_SECRET }}
+          K_REFRESH: ${{ secrets.KAKAO_REFRESH_TOKEN }}
+          OWNER_KEY: ${{ secrets.OWNER_KEY }}
+          GH_TOKEN: ${{ secrets.SECRETS_PAT }}
+        run: |
+          python - <<'PY'
+          import json, os, sys
+          sys.path.insert(0, ".")
+          from brief.deliver import kakao, subscribers
+          e = os.environ
+          kakao._save({"rest_api_key": e["K_ID"], "client_secret": e["K_SECRET"], "refresh_token": e["K_REFRESH"]})
+          text = ("🔗 세줄브리프 새 주소 시험\n\n아래 버튼을 눌러 12월 30일 리포트가 바로 열리면 성공이에요.\n"
+                  "(동화님께만 보냈어요)")
+          try:
+              kakao.send_text(text, link_url=subscribers.report_link("2026-12-30", e["OWNER_KEY"].strip()))
+              print("보냄: 나에게 1통")
+          except Exception as exc:
+              print("보내지 못함:", type(exc).__name__)     # 문구에 링크가 섞일 수 있어 종류만
+              sys.exit(1)
+          PY
+          # 드물게 새 토큰이 나오면 아침 발송이 끊기지 않게 바로 갈아 끼운다
+          f=data/.kakao_refresh_rotated
+          if [ -s "$f" ]; then gh secret set KAKAO_REFRESH_TOKEN --repo "$GITHUB_REPOSITORY" < "$f"; echo "토큰 교체"; fi
