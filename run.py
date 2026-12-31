@@ -750,21 +750,23 @@ def _share_alert_texts(day: str, rows: list[dict]) -> list[str]:
     return texts
 
 
-def _story_items(box: dict) -> list[dict] | None:
-    """클라우드의 Claude 가 쓴 세 줄. 없거나 검사에 걸리면 None — 숫자 요약이 대신 나간다."""
+def _story_parts(box: dict) -> dict:
+    """클라우드의 Claude 가 쓴 세 줄과 메일 제목. 없거나 검사에 걸리면 {} — 숫자 요약이 대신 나간다."""
     from brief.render import mail_text, story             # noqa: PLC0415
     date = box.get("brief_date", "")
     data = _read_json(ROOT / "story" / "세줄브리프" / "stories" / f"{date}.json")
     if not data:
         log("풀어 쓴 글 없음 — 숫자 요약으로 보냅니다")
-        return None
+        return {}
     changes = {r["id"]: c for r in box.get("dashboard") or []
                if (c := mail_text._pct(r.get("change"))) is not None}
     bad = story.check(data, date, changes, box.get("kr_date", ""), box.get("us_date", ""))
     if bad:
         log("△ 풀어 쓴 글이 검사에 걸림 — 숫자 요약으로 보냅니다: " + ", ".join(bad))
-        return None
-    return data["items"]
+        return {}
+    if data.get("today_dropped"):
+        log(f"△ '오늘 볼 것'은 뺍니다: {data['today_dropped']}")
+    return story.mail_parts(data)
 
 
 def send_subscribers() -> int:
@@ -826,7 +828,7 @@ def send_subscribers() -> int:
         try:
             mail_sent, probs = newsletter.send_all(
                 recs, box["message"], date,
-                {"mail_lines": box.get("mail_lines"), "story": _story_items(box)})
+                {"mail_lines": box.get("mail_lines"), **_story_parts(box)})
             problems += len(probs)
         except Exception as exc:                          # noqa: BLE001
             problems += 1

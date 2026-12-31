@@ -19,6 +19,7 @@ from urllib.parse import urljoin, urlparse
 import requests
 
 HEAD_MAX, TEXT_MIN, TEXT_MAX = 40, 60, 260
+TODAY_MIN, TODAY_MAX = 10, 80
 QUOTE_MIN = 20
 MARKETS = ("KOSPI", "KOSDAQ", "SPX", "NASDAQ")
 BANNED = re.compile(r"추천|매수하세요|매도하세요|사세요|파세요|사야 |팔아야 |목표주가|목표가|오를 거예요|내릴 거예요"
@@ -138,14 +139,11 @@ def _check(story, date, changes, kr_date, us_date, fetch) -> list[str]:
                 bad.append(f"{k} 방향이 리포트와 다름")
 
     pages: dict[str, str] = {}
-    for i, it in enumerate(items, 1):
-        head, text = it["head"].strip(), it["text"].strip()
-        if not head or len(head) > HEAD_MAX or not TEXT_MIN <= len(text) <= TEXT_MAX:
-            bad.append(f"{i}번 길이가 맞지 않음")
-        if BANNED.search(head + " " + text):
-            bad.append(f"{i}번에 쓰면 안 되는 표현이 있음")
-        quotes = []
-        for ev in it.get("evidence") or []:
+
+    def verified(evidence) -> tuple[list[tuple[str, str]], bool]:
+        """(기사에서 실제로 찾은 문장들, 기사에 없는 문장이 있었는지)"""
+        found, missing = [], False
+        for ev in evidence or []:
             url, quote = ev["url"], ev["quote"].strip()
             if len(_squash(quote)) < QUOTE_MIN:
                 continue
@@ -156,9 +154,20 @@ def _check(story, date, changes, kr_date, us_date, fetch) -> list[str]:
             if not pages[url]:
                 continue                                  # 못 연 기사는 근거로 치지 않는다
             if _squash(quote) in pages[url]:
-                quotes.append((url, quote))
+                found.append((url, quote))
             else:
-                bad.append(f"{i}번 근거 문장이 기사에 없음")
+                missing = True
+        return found, missing
+
+    for i, it in enumerate(items, 1):
+        head, text = it["head"].strip(), it["text"].strip()
+        if not head or len(head) > HEAD_MAX or not TEXT_MIN <= len(text) <= TEXT_MAX:
+            bad.append(f"{i}번 길이가 맞지 않음")
+        if BANNED.search(head + " " + text):
+            bad.append(f"{i}번에 쓰면 안 되는 표현이 있음")
+        quotes, missing = verified(it.get("evidence"))
+        if missing:
+            bad.append(f"{i}번 근거 문장이 기사에 없음")
         if not quotes:
             bad.append(f"{i}번 근거를 확인하지 못함")
             continue
@@ -166,7 +175,53 @@ def _check(story, date, changes, kr_date, us_date, fetch) -> list[str]:
         if any(not _backed(n, nums) for n in _numbers(head + " " + text)):
             bad.append(f"{i}번 숫자가 근거에 없음")
         it["checked"] = list(dict.fromkeys(u for u, _ in quotes))
+
+    # '오늘 볼 것'은 덤이다. 문제가 있으면 이 줄만 빼고 세 줄은 그대로 보낸다
+    if story.get("today") is not None:
+        try:
+            why = _today_problem(story["today"], date, verified)
+        except Exception as exc:                          # noqa: BLE001
+            why = f"형식이 잘못됨({type(exc).__name__})"
+        if why:
+            story["today"] = None
+            story["today_dropped"] = why
     return bad
+
+
+def _says_day(quote: str, date: str) -> bool:
+    """근거 문장에 오늘 날짜가 적혀 있는가. 남의 날 일정을 '오늘'이라고 하는 실수를 막는다."""
+    month, day = int(date[5:7]), int(date[8:10])
+    if re.search(rf"(?<!\d)0?{month}/0?{day}(?!\d)", quote):
+        return True
+    return any(m[1] is None or int(m[1]) == month
+               for m in re.finditer(rf"(?:(\d+)월\s*)?(?<!\d)0?{day}일", quote))
+
+
+def _today_problem(today: dict, date: str, verified) -> str:
+    text = today["text"].strip()
+    if not TODAY_MIN <= len(text) <= TODAY_MAX:
+        return "길이가 맞지 않음"
+    if BANNED.search(text):
+        return "쓰면 안 되는 표현이 있음"
+    quotes, missing = verified(today.get("evidence"))
+    if missing:
+        return "근거 문장이 기사에 없음"
+    if not any(_says_day(q, date) for _, q in quotes):
+        return "근거에 오늘 날짜가 없음"
+    nums = _numbers(" ".join(q for _, q in quotes))
+    if any(not _backed(n, nums) for n in _numbers(text)):
+        return "숫자가 근거에 없음"
+    today["checked"] = list(dict.fromkeys(u for u, _ in quotes))
+    return ""
+
+
+def mail_parts(story: dict) -> dict:
+    """검사를 통과한 글에서 메일에 쓸 것: 세 줄, 메일 제목(그날의 가장 큰 이슈), 오늘 볼 것."""
+    items = story["items"]
+    lead = story.get("lead")
+    lead = lead if type(lead) is int and 1 <= lead <= len(items) else 2
+    return {"story": items, "subject": " ".join(items[lead - 1]["head"].split()),
+            "today": story.get("today") or None}
 
 
 def sources(item: dict) -> list[tuple[str, str]]:

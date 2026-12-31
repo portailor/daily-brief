@@ -56,8 +56,10 @@ def plain_text(message: str, payload: dict | None) -> str:
     """HTML 을 못 보여주는 메일 앱용. 본문과 같은 문장을 쓴다."""
     first = (message.strip().splitlines() or ["경제 브리핑"])[0].strip()
     if (payload or {}).get("story"):
+        today = payload.get("today")
         return "\n\n".join([first, *(f"{i}. {x['head']}\n{x['text']}"
-                                     for i, x in enumerate(payload["story"], 1))])
+                                     for i, x in enumerate(payload["story"], 1)),
+                            *([f"오늘 볼 것: {today['text']}"] if today else [])])
     lines = mail_lines(message, payload)
     if not lines:
         return message
@@ -77,18 +79,29 @@ def _sentences(lines: list[str]) -> str:
             f'{"".join(rows)}</table></td></tr>')
 
 
-def _story(items: list[dict]) -> str:
+def _links(x: dict) -> str:
+    return " · ".join(f'<a href="{html.escape(u)}" style="color:#9ca3af">{html.escape(n)}</a>'
+                      for n, u in story_mod.sources(x))
+
+
+def _story(items: list[dict], today: dict | None = None) -> str:
     """검사를 통과한 풀어 쓴 세 줄. 글은 AI 가 쓴 것이라 빠짐없이 escape 한다."""
     rows = []
     for i, x in enumerate(items, 1):
-        links = " · ".join(f'<a href="{html.escape(u)}" style="color:#9ca3af">{html.escape(n)}</a>'
-                           for n, u in story_mod.sources(x))
         rows.append(
             f'<tr><td style="padding:22px 0 0 0;color:#1f2328;word-break:keep-all">'
             f'<div style="font-size:17px;font-weight:bold;line-height:1.5">'
             f'<span style="color:#2563eb">{i}.</span> {html.escape(x["head"])}</div>'
             f'<div style="padding-top:6px;font-size:16px;line-height:1.8">{html.escape(x["text"])}</div>'
-            f'<div style="padding-top:4px;font-size:12px;color:#9ca3af">근거 기사: {links}</div></td></tr>')
+            f'<div style="padding-top:4px;font-size:12px;color:#9ca3af">근거 기사: {_links(x)}</div></td></tr>')
+    if today:
+        rows.append(
+            f'<tr><td style="padding:24px 0 0 0"><table width="100%" cellpadding="0" cellspacing="0" '
+            f'border="0"><tr><td bgcolor="#eef4ff" style="background:#eef4ff;padding:12px 14px;'
+            f'color:#1f2328;word-break:keep-all"><div style="font-size:15px;line-height:1.7">'
+            f'<b style="color:#2563eb">오늘 볼 것</b>&nbsp; {html.escape(today["text"])}</div>'
+            f'<div style="padding-top:2px;font-size:12px;color:#9ca3af">근거: {_links(today)}</div>'
+            f'</td></tr></table></td></tr>')
     return (f'<tr><td><table width="100%" cellpadding="0" cellspacing="0" border="0">'
             f'{"".join(rows)}</table></td></tr>')
 
@@ -98,7 +111,7 @@ def build_html(message: str, link: str | None, payload: dict | None) -> str:
     first = [x.strip() for x in message.splitlines() if x.strip()]
     title = first[0] if first else "경제 브리핑"
     story = (payload or {}).get("story")
-    body = _story(story) if story else _sentences(mail_lines(message, payload))
+    body = _story(story, payload.get("today")) if story else _sentences(mail_lines(message, payload))
     made = ("위에 적은 기사를 바탕으로 AI가 정리했습니다. " if story
             else "한국거래소 · 야후 파이낸스 시세로 자동 작성했습니다. ")
 
