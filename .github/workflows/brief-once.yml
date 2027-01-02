@@ -407,7 +407,15 @@ jobs:
           ssh-key: ${{ secrets.STORY_DEPLOY_KEY }}
           path: story
           sparse-checkout: 세줄브리프
-          persist-credentials: false
+          # 아래에서 다시 받아 봐야 해서 열쇠를 남긴다 (읽기 전용, 이 컴퓨터는 끝나면 사라진다)
+          persist-credentials: true
+
+      # 리포트가 늦게 만들어진 날은 글도 늦는다(1/2 연습: 만드는 데 47분). 카톡은 이미 나갔으니 메일만
+      # 07:40 까지 기다린다. 새 소식이 없는 날은 글도 없으므로 기다리지 않는다.
+      - name: 글이 늦으면 기다리기 (한국시간 07:40 까지)
+        if: ${{ !cancelled() && vars.STORY_MAIL == 'on' && steps.net.outputs.go == 'true' && (github.event_name == 'schedule' || inputs.wait) }}
+        continue-on-error: true
+        run: bash scripts/wait_story.sh 0740
 
       # 구독자(웹 푸시·메일)는 카톡과 발송 기록이 끝난 뒤 따로 보낸다. 여기서 실패해도
       # 친구 카톡·기록에는 영향이 없도록 continue-on-error. 로그에는 인원 수만 남는다.
