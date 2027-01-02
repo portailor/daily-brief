@@ -44,342 +44,55 @@ concurrency:
   group: daily-brief
   cancel-in-progress: false
 
+
+# 카카오에 닿지 않는 컴퓨터가 걸리면 다음 컴퓨터가 이어받는다 (1/2 시험: 같은 시각 12대 중 2대가 안 닿음). 첫 컴퓨터가 보내면 나머지는 시작하지 않는다.
 jobs:
-  brief:
-    runs-on: ubuntu-latest
-    # 03:30 에 시작하면 07:25 발송까지 약 4시간을 기다린다
-    timeout-minutes: 330
-
-    steps:
-      - uses: actions/checkout@v5
-
-      - name: 오늘 이미 보냈는지 확인
-        id: guard
-        env:
-          EVENT: ${{ github.event_name }}
-          WAIT: ${{ inputs.wait }}
-        run: |
-          python - <<'PY'
-          import json, os, pathlib
-          from datetime import datetime, timedelta, timezone
-          today = (datetime.now(timezone.utc) + timedelta(hours=9)).date().isoformat()
-          # 체크아웃된 파일이 아니라 지금 main 의 기록을 본다. 체크아웃은 '실행이 걸린 순간'의
-          # 커밋이라, 줄 서 있다가 뒤늦게 시작한 실행은 앞 실행이 남긴 발송 기록을 못 본다
-          # (9/29: 시험 실행이 '마지막 발송 9/28'로 읽고 다시 만들기 시작해 수동으로 취소했다).
-          import subprocess
-          subprocess.run(["git", "fetch", "-q", "origin", "main"], check=False)
-          remote = subprocess.run(["git", "show", "origin/main:data/state.json"],
-                                  capture_output=True, text=True)
-          p = pathlib.Path("data/state.json")
-          raw = remote.stdout if remote.returncode == 0 else (p.read_text(encoding="utf-8") if p.exists() else "{}")
-          sent = json.loads(raw).get("sent_date")
-          # 외부 알람(cron-job.org → workflow_dispatch, wait=true)도 예약 실행과 똑같이 다룬다
-          scheduled = os.environ["EVENT"] == "schedule" or os.environ.get("WAIT") == "true"
-          skip = scheduled and sent == today
-          print(f"오늘(한국) {today} · 마지막 발송 {sent} · 건너뜀 {skip}")
-          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
-              print(f"skip={'true' if skip else 'false'}", file=f)
-          # 발송 재시도가 작업 제한 시간(330분)을 넘지 않도록 시작 시각을 남긴다
-          import time
-          with open(os.environ["GITHUB_ENV"], "a") as f:
-              print(f"JOB_START={int(time.time())}", file=f)
-          PY
-
-      - name: 미국장 마감 반영까지 대기 (한국시간 06:15)
-        if: steps.guard.outputs.skip != 'true' && (github.event_name == 'schedule' || inputs.wait)
-        # 미국 정규장 마감은 한국시간 05:00(서머타임) 또는 06:00(표준시).
-        # 겨울에도 전날 미국 종가가 확정된 뒤에 만들도록 06:15 까지 기다린다.
-        run: python3 scripts/wait_until_kst.py 06:15
-
-      - uses: actions/setup-python@v6
-        if: steps.guard.outputs.skip != 'true'
-        with:
-          python-version: '3.12'
-          cache: pip
-
-      - name: 의존성 설치
-        if: steps.guard.outputs.skip != 'true'
-        run: pip install -r requirements.txt
-
-      # 쇼츠 애니메이션 엔진 — 비공개 저장소라 읽기 전용 토큰으로 받는다 (10/15 동화님). 없으면 예전 화면으로.
-      - name: 애니메이션 엔진 받기
-        if: steps.guard.outputs.skip != 'true'
-        continue-on-error: true
-        uses: actions/checkout@v4
-        with:
-          repository: portailor/hachani-anim
-          token: ${{ secrets.HACHANI_ANIM_TOKEN }}
-          path: anim
-          sparse-checkout: |
-            애니메이션
-          persist-credentials: false
-
-      # 쇼츠 영상용 — 영상 인코더와 한글 글꼴 (runner 에는 한글 글꼴이 없다)
-      - name: ffmpeg·한글 글꼴 설치
-        if: steps.guard.outputs.skip != 'true'
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq ffmpeg fonts-noto-cjk
-
-      - name: 자격증명 파일 생성
-        if: steps.guard.outputs.skip != 'true'
-        env:
-          KAKAO_REST_API_KEY: ${{ secrets.KAKAO_REST_API_KEY }}
-          KAKAO_CLIENT_SECRET: ${{ secrets.KAKAO_CLIENT_SECRET }}
-          KAKAO_REFRESH_TOKEN: ${{ secrets.KAKAO_REFRESH_TOKEN }}
-          FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
-          ECOS_API_KEY: ${{ secrets.ECOS_API_KEY }}
-          DART_API_KEY: ${{ secrets.DART_API_KEY }}
-          FINNHUB_API_KEY: ${{ secrets.FINNHUB_API_KEY }}
-          KRX_ID: ${{ secrets.KRX_ID }}
-          KRX_PW: ${{ secrets.KRX_PW }}
-          REPORT_BASE_URL: ${{ secrets.REPORT_BASE_URL }}
-          NAVER_CLIENT_ID: ${{ secrets.NAVER_CLIENT_ID }}
-          NAVER_CLIENT_SECRET: ${{ secrets.NAVER_CLIENT_SECRET }}
-          KAKAO_FRIENDS: ${{ secrets.KAKAO_FRIENDS }}
-          SMTP_USER: ${{ secrets.SMTP_USER }}
-          SMTP_PASS: ${{ secrets.SMTP_PASS }}
-          MAIL_TO: ${{ secrets.MAIL_TO }}
-          REB_API_KEY: ${{ secrets.REB_API_KEY }}
-          COINGECKO_API_KEY: ${{ secrets.COINGECKO_API_KEY }}
-          DATA_GO_KR_KEY: ${{ secrets.DATA_GO_KR_KEY }}
-          SOSOVALUE_API_KEY: ${{ secrets.SOSOVALUE_API_KEY }}
-          COINMARKETCAL_API_KEY: ${{ secrets.COINMARKETCAL_API_KEY }}
-          # 구독 서비스(Worker 업로드·웹 푸시·메일). 전부 선택 — 없으면 해당 기능만 건너뛴다.
-          SITE_ADMIN_URL: ${{ secrets.SITE_ADMIN_URL }}
-          SITE_ADMIN_TOKEN: ${{ secrets.SITE_ADMIN_TOKEN }}
-          OWNER_KEY: ${{ secrets.OWNER_KEY }}
-          VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
-          VAPID_SUBJECT: ${{ secrets.VAPID_SUBJECT }}
-          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
-        run: |
-          mkdir -p config data
-
-          # 어떤 Secret 이 등록됐는지 먼저 보여준다.
-          # 값은 절대 찍지 않고 등록 여부만 표시한다.
-          echo "── Secrets 등록 상태 ──"
-          for name in KAKAO_REST_API_KEY KAKAO_CLIENT_SECRET KAKAO_REFRESH_TOKEN                       FRED_API_KEY ECOS_API_KEY DART_API_KEY FINNHUB_API_KEY                       KRX_ID KRX_PW REPORT_BASE_URL NAVER_CLIENT_ID NAVER_CLIENT_SECRET                       KAKAO_FRIENDS SMTP_USER SMTP_PASS MAIL_TO REB_API_KEY                       COINGECKO_API_KEY DATA_GO_KR_KEY SOSOVALUE_API_KEY COINMARKETCAL_API_KEY                       SITE_ADMIN_URL SITE_ADMIN_TOKEN OWNER_KEY VAPID_PRIVATE_KEY VAPID_SUBJECT RESEND_API_KEY; do
-            if [ -n "${!name}" ]; then
-              echo "  OK      $name (${#name} chars name, value set)"
-            else
-              echo "  MISSING $name"
-            fi
-          done
-          echo ""
-
-          # 이 셋이 없으면 브리핑 자체가 의미 없으므로 여기서 멈춘다.
-          missing=""
-          [ -z "$KAKAO_REST_API_KEY" ] && missing="$missing KAKAO_REST_API_KEY"
-          [ -z "$KAKAO_REFRESH_TOKEN" ] && missing="$missing KAKAO_REFRESH_TOKEN"
-          [ -z "$FRED_API_KEY" ] && missing="$missing FRED_API_KEY"
-          if [ -n "$missing" ]; then
-            echo "::error::필수 Secret 이 없습니다:$missing"
-            echo "저장소 Settings > Secrets and variables > Actions 에서 등록하세요."
-            exit 1
-          fi
-
-          # 값은 GitHub Secrets 에만 있고 저장소에는 남지 않는다.
-          cat > config/.env <<EOF
-          KAKAO_REST_API_KEY=$KAKAO_REST_API_KEY
-          FRED_API_KEY=$FRED_API_KEY
-          ECOS_API_KEY=$ECOS_API_KEY
-          DART_API_KEY=$DART_API_KEY
-          FINNHUB_API_KEY=$FINNHUB_API_KEY
-          KRX_ID=$KRX_ID
-          KRX_PW=$KRX_PW
-          REPORT_BASE_URL=$REPORT_BASE_URL
-          NAVER_CLIENT_ID=$NAVER_CLIENT_ID
-          NAVER_CLIENT_SECRET=$NAVER_CLIENT_SECRET
-          SMTP_USER=$SMTP_USER
-          SMTP_PASS=$SMTP_PASS
-          MAIL_TO=$MAIL_TO
-          REB_API_KEY=$REB_API_KEY
-          COINGECKO_API_KEY=$COINGECKO_API_KEY
-          DATA_GO_KR_KEY=$DATA_GO_KR_KEY
-          SOSOVALUE_API_KEY=$SOSOVALUE_API_KEY
-          COINMARKETCAL_API_KEY=$COINMARKETCAL_API_KEY
-          SITE_ADMIN_URL=$SITE_ADMIN_URL
-          SITE_ADMIN_TOKEN=$SITE_ADMIN_TOKEN
-          OWNER_KEY=$OWNER_KEY
-          VAPID_PRIVATE_KEY=$VAPID_PRIVATE_KEY
-          VAPID_SUBJECT=$VAPID_SUBJECT
-          RESEND_API_KEY=$RESEND_API_KEY
-          EOF
-
-          # 함께 받을 사람 목록. 없으면 본인에게만 간다.
-          if [ -n "$KAKAO_FRIENDS" ]; then
-            printf '%s' "$KAKAO_FRIENDS" > config/friends.json
-            echo "친구 목록 파일 생성 완료"
-          fi
-
-          python - <<'PY'
-          import json, os, pathlib
-          pathlib.Path("config/.kakao_token.json").write_text(json.dumps({
-              "rest_api_key":  os.environ.get("KAKAO_REST_API_KEY", ""),
-              "client_secret": os.environ.get("KAKAO_CLIENT_SECRET", ""),
-              "access_token":  "",          # 실행할 때마다 새로 발급받는다
-              "refresh_token": os.environ.get("KAKAO_REFRESH_TOKEN", ""),
-              "scope": "talk_message",
-          }, ensure_ascii=False, indent=2), encoding="utf-8")
-          print("자격증명 파일 생성 완료")
-          PY
-
-      # 순서: 생성 → 웹에 올리기 → (발송 시각까지 대기) → 링크 반영 확인 → 발송
-      - name: 브리핑 생성
-        if: steps.guard.outputs.skip != 'true'
-        env:
-          PYTHONUTF8: '1'
-          TZ: Asia/Seoul
-          GOOGLE_TTS_API_KEY: ${{ secrets.GOOGLE_TTS_API_KEY }}   # 쇼츠 목소리 (구글 Chirp 3 HD Puck)
-        run: python run.py --no-send --no-publish
-
-      - name: 리포트와 기록 올리기
-        if: steps.guard.outputs.skip != 'true'
-        env:
-          PYTHONUTF8: '1'
-          TZ: Asia/Seoul
-        run: |
-          git config user.name  "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          # 리포트는 이제 공개 저장소(docs/)가 아니라 Worker 로 올린다 — 구독자만 열 수 있게.
-          # 올리기가 실패해도 아래 기록 커밋과 아침 카톡 발송은 계속한다.
-          # 리포트가 늦는 것보다 발송이 빠지는 것이 훨씬 나쁘다. (로그는 공개라 주소·키는 찍지 않는다)
-          if ! python run.py --upload-only; then
-            echo "::warning::리포트를 Worker 로 올리지 못했습니다 — 기록 커밋과 발송은 계속합니다"
-          fi
-          git add data/predictions.csv data/state.json
-          # 신고가 기록은 첫 채우기가 끝나 커밋된 뒤에만 있다. 없는 파일을 git add 하면
-          # 단계 전체가 실패해 발송까지 건너뛰므로, 있을 때만 더한다.
-          if [ -f data/seoul_highs.json ]; then git add data/seoul_highs.json; fi
-          if git diff --cached --quiet; then
-            echo "변경 없음 — 커밋 생략"
-          else
-            git commit -m "브리핑 $(TZ=Asia/Seoul date +%Y-%m-%d)"
-            # 발송 시각까지 기다리는 동안 다른 커밋이 올라올 수 있다.
-            # (9/17 아침, 실행 도중 코드를 올려 push 가 거절되고 발송이 멈췄다.)
-            # 충돌은 파일마다 나눠서 푼다 — 예측 기록은 고르지 않고 합친다.
-            bash scripts/rebase_onto_main.sh
-            git push
-          fi
-
-      - name: 발송 시각까지 대기 (한국시간 07:25)
-        if: steps.guard.outputs.skip != 'true' && (github.event_name == 'schedule' || inputs.wait)
-        run: python3 scripts/wait_until_kst.py 07:25
-
-      # 첫 업로드가 실패했으면 친구들이 하루 종일 404 링크를 받는다. 발송 직전에 한 번 더 올리고
-      # (같은 리포트·빌드라 여러 번 올려도 같다), 그래도 안 되면 동화님께 카톡 한 줄 (주소·열쇠 없이).
-      # 카톡 발송을 막지 않게 continue-on-error, 알림 재시도가 길어지지 않게 3분 제한.
-      - name: 리포트 업로드 다시 확인
-        if: steps.guard.outputs.skip != 'true' && (github.event_name != 'workflow_dispatch' || inputs.send)
-        continue-on-error: true
-        timeout-minutes: 3
-        env:
-          PYTHONUTF8: '1'
-          TZ: Asia/Seoul
-        run: python run.py --upload-only --alert-on-failure
-
-      - name: 카카오톡 발송
-        if: steps.guard.outputs.skip != 'true' && (github.event_name != 'workflow_dispatch' || inputs.send)
-        env:
-          PYTHONUTF8: '1'
-          TZ: Asia/Seoul
-          # 카톡 발송 직후 쇼츠를 올린다. 없으면 올리기만 건너뛴다.
-          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
-          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
-          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
-        run: |
-          # 보내기 직전에 한 번 더 — 기다리는 동안 다른 실행이 이미 보냈을 수 있다 (예약·외부 알람만)
-          if [ "${{ github.event_name }}" = "schedule" ] || [ "${{ inputs.wait }}" = "true" ]; then
-            git fetch -q origin main || true
-            SENT=$(git show origin/main:data/state.json 2>/dev/null | python -c "import json,sys; print(json.load(sys.stdin).get('sent_date',''))" || true)
-            TODAY=$(TZ=Asia/Seoul date +%Y-%m-%d)
-            if [ "$SENT" = "$TODAY" ]; then
-              echo "오늘($TODAY) 이미 다른 실행이 보냈습니다 — 발송하지 않습니다"
-              exit 0
-            fi
-          fi
-          # 12/8 아침 kauth.kakao.com 연결 시간 초과(1·2·4분 재시도까지 실패)로 아무에게도 못 보냈고,
-          # 그날 실행이 마지막이라 오후에 손으로 다시 돌려야 했다. 아무에게도 못 보냈을 때만(종료 코드 75)
-          # 조금 기다렸다가 다시 보낸다. 한 곳이라도 갔으면 0 이라 두 번 갈 일은 없다.
-          # 12/21 아침에는 kauth 연결이 07:25~09:09 내내 막혀 한 번 더로는 모자랐다(09:57 에야 발송).
-          # 그래서 한국시간 10:30 까지, 작업 제한 시간 안에서 5분 쉬고 다시 해 본다(한 번 시도에 토큰 재시도로 이미 약 8분이 걸린다).
-          rc=0
-          python run.py --send-only || rc=$?
-          tries=1
-          while [ "$rc" = "75" ]; do
-            now=$(date +%s)
-            kst=$((10#$(TZ=Asia/Seoul date +%H%M)))
-            left=$(( 330*60 - (now - ${JOB_START:-$now}) ))
-            if [ "$kst" -ge 1030 ] || [ "$left" -lt 1800 ]; then
-              echo "::error::한국시간 10:30 또는 작업 제한 시간이 다 되어 발송을 멈춥니다 (${tries}번 실패)"
-              break
-            fi
-            echo "::warning::아무에게도 보내지 못해 5분 뒤 다시 보냅니다 (${tries}번 실패)"
-            sleep 300
-            rc=0
-            python run.py --send-only || rc=$?
-            tries=$((tries+1))
-          done
-          exit "$rc"
-
-      - name: 발송 기록 올리기
-        if: steps.guard.outputs.skip != 'true' && (github.event_name != 'workflow_dispatch' || inputs.send)
-        run: |
-          git add data/state.json
-          if git diff --cached --quiet; then
-            echo "변경 없음"
-          else
-            git commit -m "발송 기록 $(TZ=Asia/Seoul date +%Y-%m-%d)"
-            bash scripts/rebase_onto_main.sh && git push
-          fi
-
-      # 풀어 쓴 세 줄(클라우드의 Claude 가 06:50 쯤 비공개 저장소에 올린다). 시험이 끝난 뒤
-      # 저장소 변수 STORY_MAIL 을 on 으로 바꾸면 구독자 메일에 들어간다. 없거나 검사에 걸리면 숫자 요약이 나간다.
-      - name: 풀어 쓴 글 받기
-        if: ${{ !cancelled() && vars.STORY_MAIL == 'on' && steps.guard.outputs.skip != 'true' }}
-        continue-on-error: true
-        uses: actions/checkout@v4
-        with:
-          repository: portailor/hachani-anim
-          ssh-key: ${{ secrets.STORY_DEPLOY_KEY }}
-          path: story
-          sparse-checkout: 세줄브리프
-          persist-credentials: false
-
-      # 구독자(웹 푸시·메일)는 카톡과 발송 기록이 끝난 뒤 따로 보낸다. 여기서 실패해도
-      # 친구 카톡·기록에는 영향이 없도록 continue-on-error. 로그에는 인원 수만 남는다.
-      # !cancelled(): 카톡이나 발송 기록이 실패해도 구독자는 받아야 한다 (기본값이면 같이 건너뛴다).
-      - name: 구독자 발송
-        if: ${{ !cancelled() && steps.guard.outputs.skip != 'true' && (github.event_name != 'workflow_dispatch' || inputs.send) }}
-        continue-on-error: true
-        env:
-          PYTHONUTF8: '1'
-          TZ: Asia/Seoul
-        run: python run.py --send-subscribers
-
-      # ── 카카오 토큰 자동 교체 ───────────────────────────────
-      # 카카오는 refresh_token 잔여 기간이 1개월 미만일 때 새 토큰(60일)을 준다.
-      # 매일 도니까 그때마다 Secret 을 갈아 끼우면 토큰은 영영 만료되지 않는다.
-      # 기본 GITHUB_TOKEN 은 Secret 을 쓸 권한이 없어 SECRETS_PAT 이 필요하다.
-      - name: 카카오 토큰 자동 교체
-        if: always() && steps.guard.outputs.skip != 'true'
-        env:
-          GH_TOKEN: ${{ secrets.SECRETS_PAT }}
-        run: |
-          f=data/.kakao_refresh_rotated
-          if [ ! -s "$f" ]; then
-            echo "새 토큰 없음 — 교체할 것 없음"
-            exit 0
-          fi
-          echo "::add-mask::$(cat "$f")"
-          if [ -z "$GH_TOKEN" ]; then
-            echo "::warning::카카오 토큰이 새로 발급됐지만 SECRETS_PAT 이 없어 자동 교체하지 못했습니다. 로컬에서 kakao_auth.py 재인증 후 Secret 을 갱신하세요."
-            exit 0
-          fi
-          gh secret set KAKAO_REFRESH_TOKEN --repo "$GITHUB_REPOSITORY" < "$f"
-          echo "✓ KAKAO_REFRESH_TOKEN 자동 교체 완료"
-          rm -f "$f"
-
-      - name: 실행 로그 남기기
-        if: always()
-        run: tail -40 data/run.log || echo "로그 없음"
+  first:
+    uses: ./.github/workflows/brief-once.yml
+    secrets: inherit
+    with:
+      # 예약 실행에는 inputs 가 비어 있다(null). null 은 false 와 '같다'로 비교되므로 수동 실행일 때만 본다.
+      send: ${{ github.event_name != 'workflow_dispatch' || inputs.send }}
+      wait: ${{ github.event_name == 'workflow_dispatch' && inputs.wait }}
+      first: true
+  second:
+    needs: first
+    if: needs.first.outputs.handoff == 'true'
+    uses: ./.github/workflows/brief-once.yml
+    secrets: inherit
+    with:
+      send: ${{ github.event_name != 'workflow_dispatch' || inputs.send }}
+      wait: ${{ github.event_name == 'workflow_dispatch' && inputs.wait }}
+  third:
+    needs: second
+    if: needs.second.outputs.handoff == 'true'
+    uses: ./.github/workflows/brief-once.yml
+    secrets: inherit
+    with:
+      send: ${{ github.event_name != 'workflow_dispatch' || inputs.send }}
+      wait: ${{ github.event_name == 'workflow_dispatch' && inputs.wait }}
+  fourth:
+    needs: third
+    if: needs.third.outputs.handoff == 'true'
+    uses: ./.github/workflows/brief-once.yml
+    secrets: inherit
+    with:
+      send: ${{ github.event_name != 'workflow_dispatch' || inputs.send }}
+      wait: ${{ github.event_name == 'workflow_dispatch' && inputs.wait }}
+  fifth:
+    needs: fourth
+    if: needs.fourth.outputs.handoff == 'true'
+    uses: ./.github/workflows/brief-once.yml
+    secrets: inherit
+    with:
+      send: ${{ github.event_name != 'workflow_dispatch' || inputs.send }}
+      wait: ${{ github.event_name == 'workflow_dispatch' && inputs.wait }}
+  sixth:
+    needs: fifth
+    if: needs.fifth.outputs.handoff == 'true'
+    uses: ./.github/workflows/brief-once.yml
+    secrets: inherit
+    with:
+      send: ${{ github.event_name != 'workflow_dispatch' || inputs.send }}
+      wait: ${{ github.event_name == 'workflow_dispatch' && inputs.wait }}
+      last: true

@@ -187,7 +187,7 @@ python brief/deliver/kakao_auth.py <REST_API_KEY> <CLIENT_SECRET>
 | 관심 종목 등록 | `config/settings.yaml` 의 `watchlist` |
 | 용어 추가 | `config/terms.json` |
 | "오늘 볼 것" 민감도 | `settings.yaml` 의 `sigma_notable` (기본 1.5) |
-| 발송 시각 | `.github/workflows/daily-brief.yml` 의 cron (UTC 기준) |
+| 발송 시각 | `.github/workflows/daily-brief.yml` 의 cron (UTC 기준). 하는 일은 `brief-once.yml` |
 | 카톡 문구·순서 | `brief/render/kakao_text.py` |
 | 메일 문구·순서 | `brief/deliver/mailer.py` |
 | 시사상식 사례 추가 | `config/cases.json` 의 `cases` |
