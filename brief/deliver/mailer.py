@@ -36,6 +36,11 @@ DEFAULT_HOST = "smtp.gmail.com"
 DEFAULT_PORT = 465
 
 UP, DOWN = "#d64545", "#2f6fd6"
+NEWS_HEAD = {"press": "지금 많이 다뤄지는 경제 뉴스", "policy": "정부가 발표한 경제 소식 (정책브리핑)"}
+
+
+def _kind(payload: dict | None) -> str:
+    return "policy" if (payload or {}).get("news_kind") == "policy" else "press"
 
 # ── 메일 호환 원칙 ───────────────────────────────────────────
 # 받는 사람이 Gmail·네이버·다음·Outlook 어느 것을 쓸지 모른다. 이 중 가장 좁은
@@ -62,8 +67,8 @@ def plain_text(message: str, payload: dict | None) -> str:
                                      for i, x in enumerate(payload["story"], 1)),
                             *([f"오늘 볼 것: {today['text']}"] if today else [])])
     lines = mail_lines(message, payload)
-    news = [f"· {n['title']} ({n['source']} {n['when']})\n  {n['url']}" for n in (payload or {}).get("news") or []]
-    tail = ["정부가 발표한 경제 소식 (출처: 대한민국 정책브리핑)\n" + "\n".join(news)] if news else []
+    news = [f"· {n['title']} ({_news_from(n)})\n  {n['url']}" for n in (payload or {}).get("news") or []]
+    tail = [NEWS_HEAD[_kind(payload)] + "\n" + "\n".join(news)] if news else []
     if not lines:
         return "\n\n".join([message, *tail])
     return "\n\n".join([message.strip().splitlines()[0].strip(),
@@ -82,20 +87,26 @@ def _sentences(lines: list[str]) -> str:
             f'{"".join(rows)}</table></td></tr>')
 
 
-def _news(items: list[dict]) -> str:
-    """AI 가 쓴 글이 없는 날 덧붙이는 정부 발표. 제목은 원문 그대로, 누르면 원문."""
+def _news_from(n: dict) -> str:
+    return " ".join(x for x in (n["source"], n.get("when")) if x)
+
+
+def _news(items: list[dict], kind: str) -> str:
+    """AI 가 쓴 글이 없는 날 덧붙이는 소식. 제목은 원문 그대로, 누르면 원문."""
     if not items:
         return ""
     rows = "".join(
         f'<div style="padding-top:10px;font-size:16px;line-height:1.6">'
         f'<a href="{html.escape(n["url"])}" target="_blank" style="color:#1f2328;text-decoration:underline">'
         f'{html.escape(n["title"])}</a> '
-        f'<span style="font-size:12px;color:#9ca3af">{html.escape(n["source"])} {html.escape(n["when"])}</span></div>' for n in items)
-    return (f'<tr><td style="padding:24px 0 0 0;word-break:keep-all">'
-            f'<div style="font-size:15px;font-weight:bold;color:#2563eb">정부가 발표한 경제 소식</div>'
-            f'{rows}<div style="padding-top:8px;font-size:12px;color:#9ca3af">'
+        f'<span style="font-size:12px;color:#9ca3af">{html.escape(_news_from(n))}</span></div>' for n in items)
+    note = ("제목은 언론사가 쓴 그대로이고, 누르면 기사로 갑니다." if kind == "press" else
             f'출처: <a href="{policy_news.COPYRIGHT}" style="color:#9ca3af">대한민국 정책브리핑</a>'
-            f' · 제목을 누르면 원문으로 갑니다.</div></td></tr>')
+            f' · 제목을 누르면 원문으로 갑니다.')
+    return (f'<tr><td style="padding:24px 0 0 0;word-break:keep-all">'
+            f'<div style="font-size:15px;font-weight:bold;color:#2563eb">{NEWS_HEAD[kind]}</div>'
+            f'{rows}<div style="padding-top:8px;font-size:12px;color:#9ca3af">'
+            f'{note}</div></td></tr>')
 
 
 def _links(x: dict) -> str:
@@ -131,7 +142,7 @@ def build_html(message: str, link: str | None, payload: dict | None) -> str:
     title = first[0] if first else "경제 브리핑"
     story = (payload or {}).get("story")
     body = _story(story, payload.get("today")) if story else (
-        _sentences(mail_lines(message, payload)) + _news((payload or {}).get("news") or []))
+        _sentences(mail_lines(message, payload)) + _news((payload or {}).get("news") or [], _kind(payload)))
     made = ("위에 적은 기사를 바탕으로 AI가 정리했습니다. " if story
             else "한국거래소 · 야후 파이낸스 시세로 자동 작성했습니다. ")
 

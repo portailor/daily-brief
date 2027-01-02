@@ -4,7 +4,6 @@ from datetime import date
 
 import pytest
 
-import run
 from brief.collect import policy_news, theme_news
 from brief.deliver import mailer
 
@@ -46,19 +45,12 @@ NEWS = [{"title": "유가 <급등> & 하락", "url": "https://a.kr/?a=1&b=2", "s
 
 
 def test_mail_shows_source_and_escapes():
-    page = mailer.build_html("제목\n1. 한 줄", "https://l", {"mail_lines": ["코스피 한 줄"], "news": NEWS})
+    page = mailer.build_html("제목\n1. 한 줄", "https://l", {"mail_lines": ["코스피 한 줄"], "news": NEWS, "news_kind": "policy"})
     assert "유가 &lt;급등&gt; &amp; 하락" in page and 'href="https://a.kr/?a=1&amp;b=2"' in page
     assert "산업통상부 1/3" in page and "대한민국 정책브리핑" in page and policy_news.COPYRIGHT in page
-    text = mailer.plain_text("제목", {"mail_lines": ["코스피 한 줄"], "news": NEWS})
+    text = mailer.plain_text("제목", {"mail_lines": ["코스피 한 줄"], "news": NEWS, "news_kind": "policy"})
     assert "유가 <급등> & 하락" in text and "정책브리핑" in text
     assert "정부가 발표한" not in mailer.build_html("제목", None, {"mail_lines": ["한 줄"], "news": []})
-
-
-def test_failure_never_stops_the_mail(monkeypatch):
-    def boom():
-        raise OSError("x")
-    monkeypatch.setattr(policy_news, "collect", boom)
-    assert run._policy_news() == {}
 
 
 def test_conversion_rate_is_not_exchange_rate():

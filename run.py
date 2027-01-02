@@ -779,16 +779,19 @@ def _story_parts(box: dict) -> dict:
     return story.mail_parts(data)
 
 
-def _policy_news() -> dict:
-    """풀어 쓴 글이 없는 날 숫자 요약만으로는 짧아서, 정부가 발표한 경제 소식을 덧붙인다. 못 모아도 메일은 나간다."""
+def _mail_news() -> dict:
+    """풀어 쓴 글이 없는 날 숫자 요약만으로는 짧아서 소식 세 개를 덧붙인다. 못 모아도 메일은 나간다."""
     try:
-        from brief.collect import policy_news             # noqa: PLC0415
-        news = policy_news.collect()
+        import yaml                                       # noqa: PLC0415
+        from brief.collect import policy_news, top_news   # noqa: PLC0415
+        conf = yaml.safe_load((ROOT / "config" / "settings.yaml").read_text(encoding="utf-8"))
+        kind = (conf.get("subscribers") or {}).get("mail_news", "press")
+        news = (policy_news if kind == "policy" else top_news).collect()
     except Exception as exc:                              # noqa: BLE001
-        log(f"△ 정부 발표를 못 모음 ({type(exc).__name__}) — 숫자 요약만 보냅니다")
+        log(f"△ 메일에 붙일 소식을 못 모음 ({type(exc).__name__}) — 숫자 요약만 보냅니다")
         return {}
-    log(f"정부 발표 {len(news)}건을 메일에 덧붙입니다")
-    return {"news": news}
+    log(f"소식 {len(news)}건을 메일에 덧붙입니다 ({kind})")
+    return {"news": news, "news_kind": kind}
 
 
 def send_subscribers() -> int:
@@ -850,7 +853,7 @@ def send_subscribers() -> int:
         try:
             mail_sent, probs = newsletter.send_all(
                 recs, box["message"], date,
-                {"mail_lines": box.get("mail_lines"), **(_story_parts(box) or _policy_news())})
+                {"mail_lines": box.get("mail_lines"), **(_story_parts(box) or _mail_news())})
             problems += len(probs)
         except Exception as exc:                          # noqa: BLE001
             problems += 1
