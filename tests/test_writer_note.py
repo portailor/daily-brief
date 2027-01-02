@@ -23,35 +23,32 @@ BOX = {
                                  {"side": "down", "name": "어떤회사", "chg_pct": -9.0}]},
                "us": {"sectors": [{"name": "에너지", "chg_pct": 1.9}, {"name": "기술", "chg_pct": -0.7}]}},
 }
-THEMES = {"themes": [{"name": "반도체", "news": [{"title": "기사 제목", "url": "https://a.kr/1"},
-                                              {"title": "다른 제목", "url": "https://a.kr/2"}]},
-                     {"name": "관세", "news": [{"title": "또", "url": "https://a.kr/1"}]}]}
 
 
 def test_note_has_what_the_writer_needs():
-    n = writer_note.build(BOX, THEMES, "daily")
+    n = writer_note.build(BOX, "daily")
     assert (n["date"], n["kr_date"], n["us_date"], n["mode"], n["is_new"]) == \
         ("2027-01-04", "2026-12-30", "2026-12-31", "daily", True)
     assert n["changes"] == {"KOSPI": 1.95, "KOSDAQ": -0.4, "SPX": 0.19, "NASDAQ": 0.0}
     assert n["movers"]["kr_up"] == ["전기·전자", "운수", "삼성SDI"] and n["movers"]["kr_down"] == ["은행", "어떤회사"]
     assert n["movers"]["us_up"] == ["에너지"] and n["movers"]["us_down"] == ["기술"]
-    assert n["news"] == ["https://a.kr/1", "https://a.kr/2"]
+    assert "news" not in n                       # 네이버 검색 결과는 넘기지 않는다
 
 
 def test_note_leaks_no_report_text_links_or_levels():
-    raw = json.dumps(writer_note.build(BOX, THEMES, "daily"), ensure_ascii=False)
-    for s in ("비밀 메시지", "sejulbrief", "4,321", "11.89", "기사 제목"):
+    raw = json.dumps(writer_note.build(BOX, "daily"), ensure_ascii=False)
+    for s in ("비밀 메시지", "sejulbrief", "4,321", "11.89"):
         assert s not in raw
 
 
 def test_note_survives_missing_pieces():
-    n = writer_note.build({"brief_date": "2027-01-04"}, {}, "weekly")
-    assert n["changes"] == {} and n["news"] == [] and n["movers"]["kr_up"] == []
+    n = writer_note.build({"brief_date": "2027-01-04"}, "weekly")
+    assert n["changes"] == {} and n["movers"]["kr_up"] == []
 
 
 def test_trial_checker_reads_the_note_like_the_page(tmp_path):
     f = tmp_path / "basis.json"
-    f.write_text(json.dumps(writer_note.build(BOX, THEMES, "daily")), encoding="utf-8")
+    f.write_text(json.dumps(writer_note.build(BOX, "daily")), encoding="utf-8")
     assert story_trial.read_basis(f, "2027-01-04") == (
         {"KOSPI": 1.95, "KOSDAQ": -0.4, "SPX": 0.19, "NASDAQ": 0.0}, "2026-12-30", "2026-12-31")
     assert story_trial.read_basis(f, "2027-01-05") == ({}, "", "")      # 어제 쪽지는 쓰지 않는다

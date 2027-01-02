@@ -19,6 +19,6 @@ import pytest  # noqa: E402
 
 @pytest.fixture(autouse=True)
 def _no_news_sites(monkeypatch):
-    """발송 시험이 언론사 사이트에 접속하지 않게. 고르는 규칙은 test_top_news 가 따로 본다."""
-    from brief.collect import top_news
-    monkeypatch.setattr(top_news, "_feed", lambda src: [])
+    """발송 시험이 공공데이터포털에 접속하지 않게. 고르는 규칙은 test_policy_news 가 따로 본다."""
+    from brief.collect import policy_news
+    monkeypatch.setattr(policy_news, "_pages", lambda today: [])

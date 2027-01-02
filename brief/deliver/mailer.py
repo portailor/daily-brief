@@ -28,6 +28,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
+from brief.collect import policy_news  # noqa: E402
 from brief.collect.macro import _load_env  # noqa: E402
 from brief.render import mail_text, story as story_mod  # noqa: E402
 
@@ -61,8 +62,8 @@ def plain_text(message: str, payload: dict | None) -> str:
                                      for i, x in enumerate(payload["story"], 1)),
                             *([f"오늘 볼 것: {today['text']}"] if today else [])])
     lines = mail_lines(message, payload)
-    news = [f"· {n['title']} ({n['source']})\n  {n['url']}" for n in (payload or {}).get("news") or []]
-    tail = ["지금 많이 다뤄지는 경제 뉴스\n" + "\n".join(news)] if news else []
+    news = [f"· {n['title']} ({n['source']} {n['when']})\n  {n['url']}" for n in (payload or {}).get("news") or []]
+    tail = ["정부가 발표한 경제 소식 (출처: 대한민국 정책브리핑)\n" + "\n".join(news)] if news else []
     if not lines:
         return "\n\n".join([message, *tail])
     return "\n\n".join([message.strip().splitlines()[0].strip(),
@@ -82,18 +83,19 @@ def _sentences(lines: list[str]) -> str:
 
 
 def _news(items: list[dict]) -> str:
-    """AI 가 쓴 글이 없는 날 덧붙이는 주요 기사. 제목은 언론사가 쓴 그대로, 누르면 원문."""
+    """AI 가 쓴 글이 없는 날 덧붙이는 정부 발표. 제목은 원문 그대로, 누르면 원문."""
     if not items:
         return ""
     rows = "".join(
         f'<div style="padding-top:10px;font-size:16px;line-height:1.6">'
         f'<a href="{html.escape(n["url"])}" target="_blank" style="color:#1f2328;text-decoration:underline">'
         f'{html.escape(n["title"])}</a> '
-        f'<span style="font-size:12px;color:#9ca3af">{html.escape(n["source"])}</span></div>' for n in items)
+        f'<span style="font-size:12px;color:#9ca3af">{html.escape(n["source"])} {html.escape(n["when"])}</span></div>' for n in items)
     return (f'<tr><td style="padding:24px 0 0 0;word-break:keep-all">'
-            f'<div style="font-size:15px;font-weight:bold;color:#2563eb">지금 많이 다뤄지는 경제 뉴스</div>'
+            f'<div style="font-size:15px;font-weight:bold;color:#2563eb">정부가 발표한 경제 소식</div>'
             f'{rows}<div style="padding-top:8px;font-size:12px;color:#9ca3af">'
-            f'제목은 언론사가 쓴 그대로이고, 누르면 기사로 갑니다.</div></td></tr>')
+            f'출처: <a href="{policy_news.COPYRIGHT}" style="color:#9ca3af">대한민국 정책브리핑</a>'
+            f' · 제목을 누르면 원문으로 갑니다.</div></td></tr>')
 
 
 def _links(x: dict) -> str:

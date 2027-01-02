@@ -485,9 +485,8 @@ def generate(args) -> int:
 # ─────────────────────────────────────────────────────────────
 
 def _write_basis(box: dict, mode: str) -> None:
-    from brief.collect import theme_news                  # noqa: PLC0415
     from brief.render import writer_note                  # noqa: PLC0415
-    _write_json(BASIS, writer_note.build(box, theme_news.load(), mode))
+    _write_json(BASIS, writer_note.build(box, mode))
 
 
 def _theme_news():
@@ -780,15 +779,15 @@ def _story_parts(box: dict) -> dict:
     return story.mail_parts(data)
 
 
-def _top_news() -> dict:
-    """풀어 쓴 글이 없는 날 숫자 요약만으로는 짧아서, 주요 기사 제목을 덧붙인다. 못 모아도 메일은 나간다."""
+def _policy_news() -> dict:
+    """풀어 쓴 글이 없는 날 숫자 요약만으로는 짧아서, 정부가 발표한 경제 소식을 덧붙인다. 못 모아도 메일은 나간다."""
     try:
-        from brief.collect import top_news                # noqa: PLC0415
-        news = top_news.collect()
+        from brief.collect import policy_news             # noqa: PLC0415
+        news = policy_news.collect()
     except Exception as exc:                              # noqa: BLE001
-        log(f"△ 주요 뉴스를 못 모음 ({type(exc).__name__}) — 숫자 요약만 보냅니다")
+        log(f"△ 정부 발표를 못 모음 ({type(exc).__name__}) — 숫자 요약만 보냅니다")
         return {}
-    log(f"주요 뉴스 {len(news)}건을 메일에 덧붙입니다")
+    log(f"정부 발표 {len(news)}건을 메일에 덧붙입니다")
     return {"news": news}
 
 
@@ -851,7 +850,7 @@ def send_subscribers() -> int:
         try:
             mail_sent, probs = newsletter.send_all(
                 recs, box["message"], date,
-                {"mail_lines": box.get("mail_lines"), **(_story_parts(box) or _top_news())})
+                {"mail_lines": box.get("mail_lines"), **(_story_parts(box) or _policy_news())})
             problems += len(probs)
         except Exception as exc:                          # noqa: BLE001
             problems += 1
