@@ -5,6 +5,7 @@
 
   python scripts/story_trial.py <글.json> <리포트.html>          검사하고 보낸다
   python scripts/story_trial.py <글.json> <리포트.html> --check  검사만
+  (리포트.html 대신 data/basis.json 을 줘도 된다)
 """
 from __future__ import annotations
 
@@ -39,12 +40,21 @@ def read_report(page: str, day: str) -> tuple[dict[str, float], str, str]:
     return changes, iso(m[1], m[2]), iso(m[3], m[4])
 
 
+def read_basis(path: Path, day: str) -> tuple[dict[str, float], str, str]:
+    """리포트 대신 쪽지(data/basis.json)에서 같은 것을. 다른 날 것이면 빈 값."""
+    n = json.loads(path.read_text(encoding="utf-8"))
+    if n.get("date") != day:
+        return {}, "", ""
+    return n.get("changes") or {}, n.get("kr_date") or "", n.get("us_date") or ""
+
+
 def main(argv: list[str]) -> int:
     path = Path(argv[0])
     day = path.stem
     data = json.loads(path.read_text(encoding="utf-8"))
-    page = Path(argv[1]).read_text(encoding="utf-8")
-    changes, kr, us = read_report(page, day)
+    src = Path(argv[1])
+    changes, kr, us = (read_basis(src, day) if src.suffix == ".json"
+                       else read_report(src.read_text(encoding="utf-8"), day))
     if not (changes and kr and us):
         print("✗ 리포트에서 숫자를 읽지 못함")
         return 1

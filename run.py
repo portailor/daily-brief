@@ -46,6 +46,7 @@ from brief.render import kakao_text, mail_text, report             # noqa: E402
 
 LOG_PATH = ROOT / "data" / "run.log"
 OUTBOX = ROOT / "data" / "outbox.json"
+BASIS = ROOT / "data" / "basis.json"      # 커밋된다 — 글 쓰는 작업에 건네는 쪽지
 STATE = ROOT / "data" / "state.json"      # 커밋된다 — 마지막으로 보낸 거래일 기록
 
 
@@ -457,19 +458,21 @@ def generate(args) -> int:
             term_shorts["slot"] = slot
             log(f"✓ 경제 용어 쇼츠: {term_shorts['path']} ({slot} 공개 예정)")
 
-    _write_json(OUTBOX, {"message": message, "link": link,
-                         "build_id": build_id, "upload": upload,
-                         "brief_date": today.isoformat(), "is_new": is_new,
-                         # 수집 없이(--no-fetch) 만든 것은 옛 데이터일 수 있는 미리보기다.
-                         # 9/21, 로컬 미리보기를 오늘 것으로 알고 친구에게 보냈다가 숫자가
-                         # 전부 틀렸다(코스피 주간 -3.26% → 실제 -0.23%). 보내지 못하게 막는다.
-                         "fetched": not args.no_fetch,
-                         "mail_lines": mail_lines,
-                         "kr_date": str(payload.get("kr_date") or ""),
-                         "us_date": str(payload.get("us_date") or ""),
-                         "dashboard": payload.get("dashboard", []),
-                         "detail": payload.get("detail", {}),
-                         "shorts": shorts, "term_shorts": term_shorts})
+    box = {"message": message, "link": link,
+           "build_id": build_id, "upload": upload,
+           "brief_date": today.isoformat(), "is_new": is_new,
+           # 수집 없이(--no-fetch) 만든 것은 옛 데이터일 수 있는 미리보기다.
+           # 9/21, 로컬 미리보기를 오늘 것으로 알고 친구에게 보냈다가 숫자가
+           # 전부 틀렸다(코스피 주간 -3.26% → 실제 -0.23%). 보내지 못하게 막는다.
+           "fetched": not args.no_fetch,
+           "mail_lines": mail_lines,
+           "kr_date": str(payload.get("kr_date") or ""),
+           "us_date": str(payload.get("us_date") or ""),
+           "dashboard": payload.get("dashboard", []),
+           "detail": payload.get("detail", {}),
+           "shorts": shorts, "term_shorts": term_shorts}
+    _write_json(OUTBOX, box)
+    step("글쓰기 쪽지", _write_basis, box, mode)
     log(f"✓ 발송 대기 메시지 준비 ({len(message)}자)")
 
     if failures:
@@ -480,6 +483,12 @@ def generate(args) -> int:
 # ─────────────────────────────────────────────────────────────
 #  발송
 # ─────────────────────────────────────────────────────────────
+
+def _write_basis(box: dict, mode: str) -> None:
+    from brief.collect import theme_news                  # noqa: PLC0415
+    from brief.render import writer_note                  # noqa: PLC0415
+    _write_json(BASIS, writer_note.build(box, theme_news.load(), mode))
+
 
 def _theme_news():
     from brief.collect import theme_news                  # noqa: PLC0415
