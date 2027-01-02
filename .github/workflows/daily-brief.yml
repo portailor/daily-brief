@@ -45,7 +45,7 @@ concurrency:
   cancel-in-progress: false
 
 
-# 카카오에 닿지 않는 컴퓨터가 걸리면 다음 컴퓨터가 이어받는다. 첫 컴퓨터가 보내면 나머지는 시작하지 않는다.
+# 카카오에 닿지 않는 컴퓨터가 걸리면 다음 컴퓨터가 이어받는다 (1/2 시험: 같은 시각 12대 중 2대가 안 닿음). 첫 컴퓨터가 보내면 나머지는 시작하지 않는다.
 jobs:
   first:
     uses: ./.github/workflows/brief-once.yml
@@ -74,6 +74,22 @@ jobs:
   fourth:
     needs: third
     if: needs.third.outputs.handoff == 'true'
+    uses: ./.github/workflows/brief-once.yml
+    secrets: inherit
+    with:
+      send: ${{ github.event_name != 'workflow_dispatch' || inputs.send }}
+      wait: ${{ github.event_name == 'workflow_dispatch' && inputs.wait }}
+  fifth:
+    needs: fourth
+    if: needs.fourth.outputs.handoff == 'true'
+    uses: ./.github/workflows/brief-once.yml
+    secrets: inherit
+    with:
+      send: ${{ github.event_name != 'workflow_dispatch' || inputs.send }}
+      wait: ${{ github.event_name == 'workflow_dispatch' && inputs.wait }}
+  sixth:
+    needs: fifth
+    if: needs.fifth.outputs.handoff == 'true'
     uses: ./.github/workflows/brief-once.yml
     secrets: inherit
     with:
