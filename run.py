@@ -780,6 +780,18 @@ def _story_parts(box: dict) -> dict:
     return story.mail_parts(data)
 
 
+def _top_news() -> dict:
+    """풀어 쓴 글이 없는 날 숫자 요약만으로는 짧아서, 주요 기사 제목을 덧붙인다. 못 모아도 메일은 나간다."""
+    try:
+        from brief.collect import top_news                # noqa: PLC0415
+        news = top_news.collect()
+    except Exception as exc:                              # noqa: BLE001
+        log(f"△ 주요 뉴스를 못 모음 ({type(exc).__name__}) — 숫자 요약만 보냅니다")
+        return {}
+    log(f"주요 뉴스 {len(news)}건을 메일에 덧붙입니다")
+    return {"news": news}
+
+
 def send_subscribers() -> int:
     """구독자(웹 푸시·메일) 발송. 친구 카톡 발송(send)과 완전히 별개다.
     로그에는 숫자만 — 주소·열쇠·이름을 남기지 않는다."""
@@ -839,7 +851,7 @@ def send_subscribers() -> int:
         try:
             mail_sent, probs = newsletter.send_all(
                 recs, box["message"], date,
-                {"mail_lines": box.get("mail_lines"), **_story_parts(box)})
+                {"mail_lines": box.get("mail_lines"), **(_story_parts(box) or _top_news())})
             problems += len(probs)
         except Exception as exc:                          # noqa: BLE001
             problems += 1

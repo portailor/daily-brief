@@ -61,10 +61,12 @@ def plain_text(message: str, payload: dict | None) -> str:
                                      for i, x in enumerate(payload["story"], 1)),
                             *([f"오늘 볼 것: {today['text']}"] if today else [])])
     lines = mail_lines(message, payload)
+    news = [f"· {n['title']} ({n['source']})\n  {n['url']}" for n in (payload or {}).get("news") or []]
+    tail = ["지금 많이 다뤄지는 경제 뉴스\n" + "\n".join(news)] if news else []
     if not lines:
-        return message
+        return "\n\n".join([message, *tail])
     return "\n\n".join([message.strip().splitlines()[0].strip(),
-                        *(f"{i}. {x}" for i, x in enumerate(lines, 1))])
+                        *(f"{i}. {x}" for i, x in enumerate(lines, 1)), *tail])
 
 
 def _sentences(lines: list[str]) -> str:
@@ -77,6 +79,21 @@ def _sentences(lines: list[str]) -> str:
             f'line-height:1.8;word-break:keep-all">{mail_text.colored(x, UP, DOWN)}</td></tr>')
     return (f'<tr><td><table width="100%" cellpadding="0" cellspacing="0" border="0">'
             f'{"".join(rows)}</table></td></tr>')
+
+
+def _news(items: list[dict]) -> str:
+    """AI 가 쓴 글이 없는 날 덧붙이는 주요 기사. 제목은 언론사가 쓴 그대로, 누르면 원문."""
+    if not items:
+        return ""
+    rows = "".join(
+        f'<div style="padding-top:10px;font-size:16px;line-height:1.6">'
+        f'<a href="{html.escape(n["url"])}" target="_blank" style="color:#1f2328;text-decoration:underline">'
+        f'{html.escape(n["title"])}</a> '
+        f'<span style="font-size:12px;color:#9ca3af">{html.escape(n["source"])}</span></div>' for n in items)
+    return (f'<tr><td style="padding:24px 0 0 0;word-break:keep-all">'
+            f'<div style="font-size:15px;font-weight:bold;color:#2563eb">지금 많이 다뤄지는 경제 뉴스</div>'
+            f'{rows}<div style="padding-top:8px;font-size:12px;color:#9ca3af">'
+            f'제목은 언론사가 쓴 그대로이고, 누르면 기사로 갑니다.</div></td></tr>')
 
 
 def _links(x: dict) -> str:
@@ -111,7 +128,8 @@ def build_html(message: str, link: str | None, payload: dict | None) -> str:
     first = [x.strip() for x in message.splitlines() if x.strip()]
     title = first[0] if first else "경제 브리핑"
     story = (payload or {}).get("story")
-    body = _story(story, payload.get("today")) if story else _sentences(mail_lines(message, payload))
+    body = _story(story, payload.get("today")) if story else (
+        _sentences(mail_lines(message, payload)) + _news((payload or {}).get("news") or []))
     made = ("위에 적은 기사를 바탕으로 AI가 정리했습니다. " if story
             else "한국거래소 · 야후 파이낸스 시세로 자동 작성했습니다. ")
 
