@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>세줄브리프로 옮겼어요</title>
+<style>
+:root{color-scheme:light dark}
+body{font-family:system-ui,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;max-width:480px;margin:18vh auto 0;padding:0 24px;line-height:1.7;word-break:keep-all}
+h1{font-size:1.35em}a{display:inline-block;margin-top:12px;padding:12px 20px;border-radius:10px;background:#1a4fa0;color:#fff;text-decoration:none;font-weight:600}
+</style></head><body>
+<h1>브리핑이 새 주소로 옮겼어요</h1>
+<p>매일 아침 경제 브리핑은 이제 <b>세줄브리프</b>에서 볼 수 있어요. 카카오톡으로 받고 있다면 가장 최근 메시지의 버튼을 눌러 주세요.</p>
+<a id="go" href="https://sejulbrief.com/">세줄브리프로 가기</a>
+<script>
+// 예전 카톡의 날짜 링크(…/daily-brief/2026-12-30.html)는 새 주소의 같은 날짜로 보낸다
+var m = /\/(\d{4}-\d{2}-\d{2})\.html$/.exec(location.pathname);
+if (m) { var u = "https://sejulbrief.com/r/" + m[1]; document.getElementById("go").href = u; location.replace(u); }
+</script>
+</body></html>

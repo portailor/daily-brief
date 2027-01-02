@@ -1,0 +1,54 @@
+name: 풀어 쓴 글 시험 발송
+
+# 클라우드의 Claude 가 비공개 저장소(hachani-anim)에 그날 글을 올린 뒤, 이 저장소의 story-trial
+# 브랜치에 날짜만 적힌 파일을 올리면 돈다. 글은 공개 저장소에 두지 않는다. 동화님께만 간다.
+on:
+  push:
+    branches: [story-trial]
+    paths: ['story-trigger.txt']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: story-trial
+  cancel-in-progress: false
+
+jobs:
+  send:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      PYTHONUTF8: '1'
+      TZ: Asia/Seoul
+    steps:
+      - uses: actions/checkout@v4
+      - name: 글 받기
+        uses: actions/checkout@v4
+        with:
+          repository: portailor/hachani-anim
+          ssh-key: ${{ secrets.STORY_DEPLOY_KEY }}
+          path: story
+          sparse-checkout: 세줄브리프
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -q requests PyYAML pandas numpy
+      - name: 검사하고 보내기
+        env:
+          SITE_ADMIN_TOKEN: ${{ secrets.SITE_ADMIN_TOKEN }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+        run: |
+          day=$(tr -cd '0-9-' < story-trigger.txt | head -c 10)
+          [[ "$day" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || { echo "::error::날짜 형식이 아님"; exit 1; }
+          # 리포트는 main 에 올라온 것을 쓴다. 아직 없으면 조금 기다린다
+          for i in $(seq 1 20); do
+            git fetch -q --depth 1 origin main
+            git show "origin/main:docs/$day.html" > report.html 2>/dev/null && break
+            sleep 30
+          done
+          [ -s report.html ] || { echo "::error::오늘 리포트가 아직 없음"; exit 1; }
+          # 둘째 줄에 check 가 있으면 메일 없이 검사만 한다
+          only=; grep -q check story-trigger.txt && only=--check
+          python scripts/story_trial.py "story/세줄브리프/stories/$day.json" report.html $only

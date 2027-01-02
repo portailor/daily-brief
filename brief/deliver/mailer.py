@@ -8,9 +8,9 @@
 브리핑 하나 받자고 시킬 일이 아니라서 이메일 경로를 따로 둔다.
 받는 사람은 가입할 것이 없고, 주소만 있으면 된다.
 
-메일은 짧게 간다. 세 줄 요약 + 막대그래프 두 개 + 외국인 매매 두 줄 + 링크.
+메일은 짧게 간다. 꽉 채운 세 문장 + 링크.
 전체 표는 넣지 않는다 — 링크를 누르면 어차피 다 보인다(동화님 피드백).
-여기서 새로 쓰는 문장은 없다 — 전부 이미 계산된 값을 옮겨 담을 뿐이다.
+문장은 render/mail_text.py 가 만든다 — 이미 계산된 값을 틀에 옮겨 담을 뿐이다.
 
   SMTP_HOST / SMTP_PORT   기본값은 Gmail
   SMTP_USER               보내는 주소
@@ -20,7 +20,6 @@
 from __future__ import annotations
 
 import html
-import re
 import smtplib
 import sys
 from email.message import EmailMessage
@@ -29,16 +28,19 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
+from brief.collect import policy_news  # noqa: E402
 from brief.collect.macro import _load_env  # noqa: E402
+from brief.render import mail_text, story as story_mod  # noqa: E402
 
 DEFAULT_HOST = "smtp.gmail.com"
 DEFAULT_PORT = 465
 
-UP, DOWN, FLAT = "#d64545", "#2f6fd6", "#9ca3af"
-TRACK = "#f1f3f5"
+UP, DOWN = "#d64545", "#2f6fd6"
+NEWS_HEAD = {"press": "지금 많이 다뤄지는 경제 뉴스", "policy": "정부가 발표한 경제 소식 (정책브리핑)"}
 
-# 막대그래프에 올릴 지표. 금리(bp)는 %와 눈금이 달라 섞지 않는다.
-BAR_IDS = ("KOSPI", "KOSDAQ", "SPX", "NASDAQ", "USDKRW")
+
+def _kind(payload: dict | None) -> str:
+    return "policy" if (payload or {}).get("news_kind") == "policy" else "press"
 
 # ── 메일 호환 원칙 ───────────────────────────────────────────
 # 받는 사람이 Gmail·네이버·다음·Outlook 어느 것을 쓸지 모른다. 이 중 가장 좁은
@@ -52,105 +54,97 @@ def recipients() -> list[str]:
     return [a.strip() for a in raw.replace(";", ",").split(",") if a.strip()]
 
 
-def _name(row: dict) -> str:
-    """name_html 은 <span class="term">코스피<span class="tip">…</span></span> 꼴.
-    태그만 걷어내면 말풍선 설명까지 이름 뒤에 눌어붙으므로 말풍선 앞에서 자른다."""
-    raw = row.get("name_html", "").split('<span class="tip"', 1)[0]
-    return html.unescape(re.sub(r"<[^>]+>", "", raw)).strip()
+def mail_lines(message: str, payload: dict | None) -> list[str]:
+    return (payload or {}).get("mail_lines") or mail_text.from_message(message)
 
 
-def _num(text: str) -> float | None:
-    """'-3.26%' → -3.26. 퍼센트가 아니면 None."""
-    t = str(text or "").strip().replace("−", "-")
-    if not t.endswith("%"):
-        return None
-    try:
-        return float(t[:-1].replace(",", "").replace("+", ""))
-    except ValueError:
-        return None
+def plain_text(message: str, payload: dict | None) -> str:
+    """HTML 을 못 보여주는 메일 앱용. 본문과 같은 문장을 쓴다."""
+    first = (message.strip().splitlines() or ["경제 브리핑"])[0].strip()
+    if (payload or {}).get("story"):
+        today = payload.get("today")
+        return "\n\n".join([first, *(f"{i}. {x['head']}\n{x['text']}"
+                                     for i, x in enumerate(payload["story"], 1)),
+                            *([f"오늘 볼 것: {today['text']}"] if today else [])])
+    lines = mail_lines(message, payload)
+    news = [f"· {n['title']} ({_news_from(n)})\n  {n['url']}" for n in (payload or {}).get("news") or []]
+    tail = [NEWS_HEAD[_kind(payload)] + "\n" + "\n".join(news)] if news else []
+    if not lines:
+        return "\n\n".join([message, *tail])
+    return "\n\n".join([message.strip().splitlines()[0].strip(),
+                        *(f"{i}. {x}" for i, x in enumerate(lines, 1)), *tail])
 
 
-def _eok(v: float) -> str:
-    a = abs(v)
-    return f"{a / 10_000:.1f}조" if a >= 10_000 else f"{a:,.0f}억"
-
-
-def _title(text: str, first: bool = False) -> str:
-    top = 14 if first else 22
-    return (f'<tr><td style="padding:{top}px 0 8px 0;font-size:12px;font-weight:bold;'
-            f'color:#6b7280">{html.escape(text)}</td></tr>')
-
-
-def _bars(items: list[tuple[str, float]]) -> str:
-    """가운데를 0으로 두고 오른쪽(빨강)·왼쪽(파랑)으로 뻗는 막대.
-
-    막대 길이는 이 묶음에서 가장 크게 움직인 값을 100% 로 잡은 상대 길이다.
-    숫자는 옆에 그대로 적으므로 길이만 보고 오해할 일은 없다.
-    """
-    if not items:
-        return ""
-    peak = max(abs(v) for _, v in items) or 1.0
+def _sentences(lines: list[str]) -> str:
     rows = []
-    for label, v in items:
-        w = max(2, round(abs(v) / peak * 100))            # 0 에 가까워도 점은 보이게
-        color = UP if v > 0 else DOWN if v < 0 else FLAT
-        bar = (f'<table width="{w}%" cellpadding="0" cellspacing="0" border="0" '
-               f'align="{"left" if v >= 0 else "right"}"><tr>'
-               f'<td height="10" bgcolor="{color}" style="background:{color};'
-               f'height:10px;line-height:10px;font-size:1px">&nbsp;</td></tr></table>')
-        left = bar if v < 0 else "&nbsp;"
-        right = bar if v >= 0 else "&nbsp;"
+    for i, x in enumerate(lines, 1):
         rows.append(
-            f'<tr>'
-            f'<td width="92" style="width:92px;padding:5px 6px 5px 0;font-size:13px;'
-            f'color:#1f2328;white-space:nowrap">{html.escape(label)}</td>'
-            f'<td width="40%" bgcolor="{TRACK}" style="background:{TRACK};padding:0">{left}</td>'
-            f'<td width="1" bgcolor="#c9ced4" style="background:#c9ced4;padding:0;'
-            f'font-size:1px">&nbsp;</td>'
-            f'<td width="40%" bgcolor="{TRACK}" style="background:{TRACK};padding:0">{right}</td>'
-            f'<td width="60" align="right" style="padding:5px 0 5px 8px;font-size:13px;'
-            f'font-weight:bold;color:{color};white-space:nowrap">{v:+.2f}%</td>'
-            f'</tr>')
+            f'<tr><td width="26" valign="top" style="width:26px;padding:18px 0 0 0;font-size:16px;'
+            f'font-weight:bold;color:#2563eb;line-height:1.8">{i}</td>'
+            f'<td valign="top" style="padding:18px 0 0 0;font-size:16px;color:#1f2328;'
+            f'line-height:1.8;word-break:keep-all">{mail_text.colored(x, UP, DOWN)}</td></tr>')
     return (f'<tr><td><table width="100%" cellpadding="0" cellspacing="0" border="0">'
             f'{"".join(rows)}</table></td></tr>')
 
 
-def _foreign(kr: dict) -> str:
-    f = kr.get("foreign") or {}
-    if not f.get("buy") or not f.get("sell"):
+def _news_from(n: dict) -> str:
+    return " ".join(x for x in (n["source"], n.get("when")) if x)
+
+
+def _news(items: list[dict], kind: str) -> str:
+    """AI 가 쓴 글이 없는 날 덧붙이는 소식. 제목은 원문 그대로, 누르면 원문."""
+    if not items:
         return ""
+    rows = "".join(
+        f'<div style="padding-top:10px;font-size:16px;line-height:1.6">'
+        f'<a href="{html.escape(n["url"])}" target="_blank" style="color:#1f2328;text-decoration:underline">'
+        f'{html.escape(n["title"])}</a> '
+        f'<span style="font-size:12px;color:#9ca3af">{html.escape(_news_from(n))}</span></div>' for n in items)
+    note = ("제목은 언론사가 쓴 그대로이고, 누르면 기사로 갑니다." if kind == "press" else
+            f'출처: <a href="{policy_news.COPYRIGHT}" style="color:#9ca3af">대한민국 정책브리핑</a>'
+            f' · 제목을 누르면 원문으로 갑니다.')
+    return (f'<tr><td style="padding:24px 0 0 0;word-break:keep-all">'
+            f'<div style="font-size:15px;font-weight:bold;color:#2563eb">{NEWS_HEAD[kind]}</div>'
+            f'{rows}<div style="padding-top:8px;font-size:12px;color:#9ca3af">'
+            f'{note}</div></td></tr>')
 
-    def line(tag: str, color: str, xs: list) -> str:
-        names = " · ".join(f'{html.escape(x["name"])} {_eok(x["net_eok"])}' for x in xs[:2])
-        return (f'<tr><td style="padding:3px 0;font-size:13.5px;color:#1f2328">'
-                f'<b style="color:{color}">{tag}</b>&nbsp; {names}</td></tr>')
 
-    return (_title("외국인이 가장 많이 산 · 판 종목")
-            + line("산 종목", UP, f["buy"]) + line("판 종목", DOWN, f["sell"]))
+def _links(x: dict) -> str:
+    return " · ".join(f'<a href="{html.escape(u)}" style="color:#9ca3af">{html.escape(n)}</a>'
+                      for n, u in story_mod.sources(x))
+
+
+def _story(items: list[dict], today: dict | None = None) -> str:
+    """검사를 통과한 풀어 쓴 세 줄. 글은 AI 가 쓴 것이라 빠짐없이 escape 한다."""
+    rows = []
+    for i, x in enumerate(items, 1):
+        rows.append(
+            f'<tr><td style="padding:22px 0 0 0;color:#1f2328;word-break:keep-all">'
+            f'<div style="font-size:17px;font-weight:bold;line-height:1.5">'
+            f'<span style="color:#2563eb">{i}.</span> {html.escape(x["head"])}</div>'
+            f'<div style="padding-top:6px;font-size:16px;line-height:1.8">{html.escape(x["text"])}</div>'
+            f'<div style="padding-top:4px;font-size:12px;color:#9ca3af">근거 기사: {_links(x)}</div></td></tr>')
+    if today:
+        rows.append(
+            f'<tr><td style="padding:24px 0 0 0"><table width="100%" cellpadding="0" cellspacing="0" '
+            f'border="0"><tr><td bgcolor="#eef4ff" style="background:#eef4ff;padding:12px 14px;'
+            f'color:#1f2328;word-break:keep-all"><div style="font-size:15px;line-height:1.7">'
+            f'<b style="color:#2563eb">오늘 볼 것</b>&nbsp; {html.escape(today["text"])}</div>'
+            f'<div style="padding-top:2px;font-size:12px;color:#9ca3af">근거: {_links(today)}</div>'
+            f'</td></tr></table></td></tr>')
+    return (f'<tr><td><table width="100%" cellpadding="0" cellspacing="0" border="0">'
+            f'{"".join(rows)}</table></td></tr>')
 
 
 def build_html(message: str, link: str | None, payload: dict | None) -> str:
-    payload = payload or {}
-    dash = payload.get("dashboard") or []
-    kr = (payload.get("detail") or {}).get("kr") or {}
-
-    lines = [x.strip() for x in message.splitlines() if x.strip()]
-    title = lines[0] if lines else "경제 브리핑"
-    # 카톡의 세 줄 요약은 싣지 않는다. 아래 그래프(지수·업종)와 외국인 줄이
-    # 같은 내용을 더 한눈에 보여주므로, 넣으면 같은 숫자를 두 번 읽게 된다.
-
-    # 지수·환율 등락 막대
-    idx = []
-    for i in BAR_IDS:
-        for r in dash:
-            v = _num(r.get("change")) if r.get("id") == i else None
-            if v is not None:
-                idx.append((_name(r), v))
-
-    # 업종 — 가장 오른 셋, 가장 내린 셋
-    sec = kr.get("sectors") or []
-    sec_items = ([(s["name"], s["chg_pct"]) for s in sec[:3]]
-                 + [(s["name"], s["chg_pct"]) for s in sec[-3:]]) if len(sec) >= 6 else []
+    """꽉 채운 세 문장. 표·그래프는 12/30 동화님 요청으로 뺐다(필요하면 git 기록에서 되살린다)."""
+    first = [x.strip() for x in message.splitlines() if x.strip()]
+    title = first[0] if first else "경제 브리핑"
+    story = (payload or {}).get("story")
+    body = _story(story, payload.get("today")) if story else (
+        _sentences(mail_lines(message, payload)) + _news((payload or {}).get("news") or [], _kind(payload)))
+    made = ("위에 적은 기사를 바탕으로 AI가 정리했습니다. " if story
+            else "한국거래소 · 야후 파이낸스 시세로 자동 작성했습니다. ")
 
     button = ""
     if link:
@@ -177,13 +171,10 @@ def build_html(message: str, link: str | None, payload: dict | None) -> str:
         '<table width="100%" cellpadding="0" cellspacing="0" border="0">'
         f'<tr><td style="padding-bottom:10px;border-bottom:2px solid #1f2328;font-size:17px;'
         f'font-weight:bold;color:#1f2328">{html.escape(title)}</td></tr>'
-        + (_title("지수 · 환율 등락", first=True) + _bars(idx) if idx else "")
-        + (_title("업종 — 가장 오른 셋 · 가장 내린 셋") + _bars(sec_items) if sec_items else "")
-        + _foreign(kr)
+        + body
         + button
         + '<tr><td style="padding-top:18px;font-size:11px;color:#9ca3af;line-height:1.55">'
-          '한국거래소 · 미 연준 FRED · 한국은행 ECOS 공식 데이터로 자동 작성했습니다. '
-          '전망이나 추천은 없으며, 투자 판단의 책임은 본인에게 있습니다.</td></tr>'
+          f'{made}전망이나 추천은 없으며, 투자 판단의 책임은 본인에게 있습니다.</td></tr>'
         '</table></td></tr></table>'
         '</td></tr></table></body></html>')
 
@@ -203,7 +194,7 @@ def send(message: str, link: str | None = None, payload: dict | None = None,
     msg["Subject"] = subject or "오늘의 경제 브리핑"
     msg["From"] = formataddr(("경제 브리핑", user))
     msg["To"] = ", ".join(to)
-    msg.set_content(message + (f"\n\n전체 브리핑: {link}" if link else ""))
+    msg.set_content(plain_text(message, payload) + (f"\n\n전체 브리핑: {link}" if link else ""))
     msg.add_alternative(build_html(message, link, payload), subtype="html")
 
     host = env.get("SMTP_HOST", DEFAULT_HOST)
